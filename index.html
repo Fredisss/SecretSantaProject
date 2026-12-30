@@ -33,44 +33,20 @@
     <section id="screen-home" class="screen">
       <div class="hero">
         <h1>Secret Santa</h1>
-        <p>Pick names secretly, share gift ideas, and keep the surprise until gift day.</p>
+        <p>Add everyone's names, draw secretly, and share one link so everyone can tap their name to see who they got.</p>
       </div>
 
-      <!-- Recent groups shortcut (shown if user already visited a group) -->
+      <!-- Recent groups shortcut -->
       <div id="recent-groups-section" class="card card-soft hidden">
-        <h2 class="section-label">Jump back into your group</h2>
+        <h2 class="section-label">Your recent groups</h2>
         <div id="recent-groups-list" class="recent-list"></div>
       </div>
 
-      <!-- Main card: Join with a code -->
-      <div class="card card-featured">
-        <h2 class="card-title">Got a Group Code?</h2>
-        <p class="card-subtitle">Type the 6-letter code your host sent you.</p>
-        <form id="home-join-form" class="form-stack">
-          <div class="field">
-            <label for="home-group-code" class="sr-only">Group Code</label>
-            <input
-              type="text"
-              id="home-group-code"
-              class="code-input"
-              maxlength="8"
-              placeholder="Example: X7K2M9"
-              autocomplete="off"
-              autocapitalize="characters"
-              required
-            >
-          </div>
-          <button type="submit" class="btn btn-primary btn-lg btn-full">Open My Group</button>
-        </form>
-      </div>
-
-      <!-- Secondary card: Host a new group -->
-      <div class="card host-cta-card">
-        <div>
-          <h2 class="card-title">Starting a new Secret Santa?</h2>
-          <p class="card-subtitle">Create a group in 1 minute and get a link to share in your family or friend chat.</p>
-        </div>
-        <button type="button" class="btn btn-accent btn-lg btn-full" id="go-create-btn">Create a New Group</button>
+      <!-- Primary card: Create a group -->
+      <div class="card card-featured home-main-card">
+        <h2 class="card-title">Ready to start a Secret Santa?</h2>
+        <p class="card-subtitle">Set up your group in 1 minute. No accounts, no passwords for guests, and no codes to type.</p>
+        <button type="button" class="btn btn-accent btn-lg btn-full" id="go-create-btn">Create a Secret Santa Group</button>
       </div>
 
       <!-- Simple 3-step explanation -->
@@ -79,21 +55,40 @@
         <div class="steps-grid">
           <div class="step-card">
             <span class="step-num">1</span>
-            <h3>Join with your name</h3>
-            <p>Open the invite link, add your name, and write a few gift ideas.</p>
+            <h3>Add everyone's names</h3>
+            <p>The organizer enters everyone's names and optional gift budget or date.</p>
           </div>
           <div class="step-card">
             <span class="step-num">2</span>
-            <h3>Host draws names</h3>
-            <p>Once everyone is in, the host taps one button to match everyone secretly.</p>
+            <h3>Tap to draw names</h3>
+            <p>Set any "don't match" pairs if needed, then draw everyone's Secret Santa.</p>
           </div>
           <div class="step-card">
             <span class="step-num">3</span>
-            <h3>Peek at your match</h3>
-            <p>Come back, enter your secret code, and see who you are buying a gift for.</p>
+            <h3>Share one link</h3>
+            <p>Send the link to your group chat. Each person taps their name to see who they got!</p>
           </div>
         </div>
       </div>
+
+      <!-- Quiet fallback if someone manually enters a code -->
+      <details class="optional-details" style="margin-top:1.75rem;">
+        <summary>Have a group code instead of a link?</summary>
+        <form id="home-join-form" class="inline-code-form">
+          <label for="home-group-code" class="sr-only">Group Code</label>
+          <input
+            type="text"
+            id="home-group-code"
+            class="code-input-sm"
+            maxlength="8"
+            placeholder="Enter code (e.g. X7K2M9)"
+            autocomplete="off"
+            autocapitalize="characters"
+            required
+          >
+          <button type="submit" class="btn btn-primary">Open</button>
+        </form>
+      </details>
     </section>
 
     <!-- =========================================================
@@ -105,7 +100,7 @@
       <div class="card">
         <div class="card-header">
           <h1 class="card-title-lg">Create a Secret Santa Group</h1>
-          <p class="card-subtitle">Only the first 3 boxes are required. You can change everything later.</p>
+          <p class="card-subtitle">Fill in the first 3 boxes, then add everyone's names on the next screen.</p>
         </div>
 
         <form id="create-group-form" class="form-stack">
@@ -115,21 +110,21 @@
           </div>
 
           <div class="field">
-            <label for="create-organizer">2. Your name (the host) *</label>
+            <label for="create-organizer">2. Your name (the organizer) *</label>
             <input type="text" id="create-organizer" placeholder="e.g. Aunt Lisa" required>
           </div>
 
           <div class="field">
-            <label for="create-admin-pin">3. Make up a host passcode (4+ digits or letters) *</label>
+            <label for="create-admin-pin">3. Organizer passcode (4+ digits or letters) *</label>
             <div class="pin-wrap">
               <input type="password" id="create-admin-pin" minlength="4" placeholder="e.g. 2026" autocomplete="new-password" required>
               <button type="button" class="pin-toggle" data-toggle-pin="create-admin-pin">Show</button>
             </div>
-            <span class="field-hint">Remember this passcode! Only you will use it to draw names.</span>
+            <span class="field-hint">Only you need this passcode so guests cannot change the list or redraw.</span>
           </div>
 
           <hr class="divider">
-          <p class="section-label">Optional details (helpful for everyone)</p>
+          <p class="section-label">Optional details (shown to everyone)</p>
 
           <div class="form-row">
             <div class="field">
@@ -152,129 +147,51 @@
             <textarea id="create-notes" placeholder="e.g. Wrap your gift and write only the receiver's name on the tag."></textarea>
           </div>
 
-          <button type="submit" class="btn btn-accent btn-lg btn-full">Create Group &amp; Get Invite Link</button>
+          <button type="submit" class="btn btn-accent btn-lg btn-full">Create Group &amp; Add Names &rarr;</button>
         </form>
       </div>
     </section>
 
     <!-- =========================================================
-         SCREEN 3: GROUP LOBBY (SHARED BY EVERYONE)
+         SCREEN 3: GROUP PAGE (SHARED LINK — TAP YOUR NAME)
          ========================================================= -->
     <section id="screen-group" class="screen hidden">
       <div id="event-banner" class="event-banner"></div>
 
-      <!-- Guided Action Card (adapts automatically to open vs drawn & returning user) -->
-      <div id="group-action-card" class="card card-featured"></div>
-
-      <!-- Who has joined -->
-      <div class="card">
-        <div class="roster-head">
-          <h2 class="card-title-sm">Who has joined</h2>
-          <span id="roster-count" class="count-badge">0 people</span>
+      <!-- Main Name Picker Card -->
+      <div id="picker-card" class="card card-featured">
+        <div class="card-header">
+          <h2 class="card-title-lg" id="picker-heading">Tap your name</h2>
+          <p class="card-subtitle" id="picker-subtitle">Pick your own name below to see who you got.</p>
         </div>
-        <div id="roster-chips" class="chip-list"></div>
+        <div id="name-picker-grid" class="name-picker-grid"></div>
       </div>
 
-      <!-- Quiet Host Footer (out of the way for regular guests) -->
+      <!-- Confirmation Step ("Are you [Name]?") -->
+      <div id="confirm-card" class="card card-featured confirm-box hidden">
+        <div class="confirm-icon" aria-hidden="true">🎄</div>
+        <p class="confirm-eyebrow">Quick check before we open it</p>
+        <h2 class="card-title-lg">Are you <span id="confirm-name" class="highlight-name"></span>?</h2>
+        <p class="card-subtitle" id="confirm-subtext">Make sure nobody else is looking at your screen!</p>
+        <div class="button-stack" style="margin-top:1.4rem;">
+          <button type="button" class="btn btn-accent btn-lg btn-full" id="confirm-yes-btn">Yes, Show My Secret Santa</button>
+          <button type="button" class="btn btn-secondary btn-lg btn-full" id="confirm-no-btn">No, Go Back to Names</button>
+        </div>
+      </div>
+
+      <!-- Quiet Organizer Footer -->
       <div class="host-footer">
-        <span>Are you the host of this group?</span>
-        <button type="button" class="text-btn" id="open-host-btn">Open Host Controls</button>
+        <span>Are you the organizer?</span>
+        <button type="button" class="text-btn" id="open-host-btn">Manage Names &amp; Draw</button>
       </div>
     </section>
 
     <!-- =========================================================
-         SCREEN 4: JOIN GROUP (FOR NEW PARTICIPANTS)
-         ========================================================= -->
-    <section id="screen-join" class="screen hidden">
-      <button type="button" class="back-link" data-back-group>&larr; Back to Group</button>
-
-      <div class="card">
-        <div class="card-header">
-          <h1 class="card-title-lg">Join <span id="join-group-title"></span></h1>
-          <p class="card-subtitle">Fill this out once so you can be included in the Secret Santa draw.</p>
-        </div>
-
-        <form id="join-participant-form" class="form-stack">
-          <div class="field">
-            <label for="join-name">1. What is your name? *</label>
-            <input type="text" id="join-name" placeholder="e.g. Uncle Ben or Mia" autocomplete="name" required>
-            <span class="field-hint">Use a name everyone in the group recognizes.</span>
-          </div>
-
-          <div class="field">
-            <label for="join-pin">2. Make up a secret code (4+ numbers or letters) *</label>
-            <div class="pin-wrap">
-              <input type="password" id="join-pin" minlength="4" placeholder="e.g. 1225" autocomplete="new-password" required>
-              <button type="button" class="pin-toggle" data-toggle-pin="join-pin">Show</button>
-            </div>
-            <span class="field-hint">Pick something easy for you to remember (like your birthday). You will use it later to peek at who you got.</span>
-          </div>
-
-          <div class="field">
-            <label for="join-wishlist">3. What gifts would you like? (Optional)</label>
-            <textarea id="join-wishlist" placeholder="Examples: chocolates, cozy socks, coffee mug, art supplies, shirt size M..."></textarea>
-            <span class="field-hint">You can always come back and edit this later.</span>
-          </div>
-
-          <div class="field">
-            <label for="join-dislikes">4. Any allergies or things you do not want? (Optional)</label>
-            <input type="text" id="join-dislikes" placeholder="e.g. Peanuts, strong perfumes, spicy food">
-          </div>
-
-          <details class="optional-details">
-            <summary>+ Add links to specific gift ideas (optional)</summary>
-            <div class="field" style="margin-top:0.75rem;">
-              <label for="join-links">Paste website links (one per line)</label>
-              <textarea id="join-links" placeholder="https://example.com/gift-idea"></textarea>
-            </div>
-          </details>
-
-          <button type="submit" class="btn btn-primary btn-lg btn-full">Join the Gift Exchange</button>
-        </form>
-      </div>
-    </section>
-
-    <!-- =========================================================
-         SCREEN 5: SIGN IN ("TAP YOUR NAME")
-         ========================================================= -->
-    <section id="screen-signin" class="screen hidden">
-      <button type="button" class="back-link" data-back-group>&larr; Back to Group</button>
-
-      <div class="card">
-        <div class="card-header">
-          <h1 class="card-title-lg">See Your Secret Santa</h1>
-          <p class="card-subtitle">Step 1: Tap your name below.</p>
-        </div>
-
-        <div id="signin-name-grid" class="name-picker-grid"></div>
-
-        <form id="signin-pin-form" class="form-stack hidden" style="margin-top:1.25rem;">
-          <div class="selected-person-banner">
-            <span>Selected: <strong id="signin-selected-name"></strong></span>
-            <button type="button" class="text-btn" id="signin-change-name-btn">Change name</button>
-          </div>
-
-          <div class="field">
-            <label for="signin-pin-input">Step 2: Enter your secret code</label>
-            <div class="pin-wrap">
-              <input type="password" id="signin-pin-input" placeholder="The secret code you made when joining" required>
-              <button type="button" class="pin-toggle" data-toggle-pin="signin-pin-input">Show</button>
-            </div>
-          </div>
-
-          <button type="submit" class="btn btn-primary btn-lg btn-full">Continue</button>
-          <p class="helper-note">Forgot your secret code? Ask <strong id="signin-host-name">the host</strong> to send you a 1-tap link.</p>
-        </form>
-      </div>
-    </section>
-
-    <!-- =========================================================
-         SCREEN 6: MY SECRET SANTA (MATCH & MY WISHLIST)
+         SCREEN 4: MY SECRET SANTA (MATCH + MY GIFT IDEAS)
          ========================================================= -->
     <section id="screen-me" class="screen hidden">
       <div class="screen-top-row">
-        <button type="button" class="back-link" data-back-group>&larr; Back to Group</button>
-        <button type="button" class="text-btn" id="me-switch-btn">Not <span id="me-switch-name"></span>? Switch person</button>
+        <button type="button" class="back-link" data-back-group>&larr; Back to All Names</button>
       </div>
 
       <div class="card">
@@ -283,128 +200,104 @@
           <p class="card-subtitle" id="me-group-subtitle"></p>
         </div>
 
-        <!-- Simple 3-step visual progress -->
-        <div id="me-progress" class="progress-bar"></div>
-
-        <!-- Match Reveal / Waiting Area -->
+        <!-- Match Result or Waiting Box -->
         <div id="me-match-area"></div>
 
         <hr class="divider">
 
         <!-- Editable Wishlist -->
         <div class="card-header">
-          <h2 class="card-title">Your Gift Ideas</h2>
-          <p class="card-subtitle">Update this anytime so your Secret Santa knows what to get you.</p>
+          <h2 class="card-title">Your Gift Ideas (Optional)</h2>
+          <p class="card-subtitle">Write a few hints so the person who drew you knows what you would like.</p>
         </div>
 
         <form id="update-wishlist-form" class="form-stack">
           <div class="field">
             <label for="edit-wishlist">Things you would like</label>
-            <textarea id="edit-wishlist" placeholder="Favorite snacks, colors, hobbies, sizes..."></textarea>
+            <textarea id="edit-wishlist" placeholder="Examples: chocolates, cozy socks, coffee mug, books, shirt size M..."></textarea>
           </div>
           <div class="field">
             <label for="edit-dislikes">Allergies or things to avoid</label>
-            <input type="text" id="edit-dislikes" placeholder="Anything your Santa should skip">
+            <input type="text" id="edit-dislikes" placeholder="e.g. Peanuts, scented candles">
           </div>
           <details class="optional-details" id="edit-links-details">
-            <summary>+ Add or edit shopping links (optional)</summary>
+            <summary>+ Add shopping links (optional)</summary>
             <div class="field" style="margin-top:0.75rem;">
               <label for="edit-links">Website links (one per line)</label>
-              <textarea id="edit-links" placeholder="https://example.com/item"></textarea>
+              <textarea id="edit-links" placeholder="https://example.com/gift-idea"></textarea>
             </div>
           </details>
-          <button type="submit" class="btn btn-primary btn-full">Save My Gift Ideas</button>
+          <button type="submit" class="btn btn-primary btn-lg btn-full">Save My Gift Ideas</button>
         </form>
-
-        <hr class="divider">
-
-        <details class="optional-details">
-          <summary>Need a 1-tap private link for another phone or computer?</summary>
-          <div class="share-box-inline">
-            <p>Save this private link for yourself only — anyone with this link can see your Secret Santa match.</p>
-            <div class="copy-row">
-              <input type="text" id="me-personal-link" readonly>
-              <button type="button" class="btn btn-secondary btn-sm" id="copy-personal-link-btn">Copy Link</button>
-            </div>
-          </div>
-        </details>
       </div>
     </section>
 
     <!-- =========================================================
-         SCREEN 7: HOST CONTROLS (ONLY FOR ORGANIZER)
+         SCREEN 5: ORGANIZER CONTROLS
          ========================================================= -->
     <section id="screen-host" class="screen hidden">
       <div class="screen-top-row">
-        <button type="button" class="back-link" data-back-group>&larr; Back to Group</button>
-        <button type="button" class="text-btn hidden" id="host-lock-btn">Lock Host Controls</button>
+        <button type="button" class="back-link" data-back-group>&larr; Back to Group Page</button>
+        <button type="button" class="text-btn hidden" id="host-lock-btn">Lock Organizer Panel</button>
       </div>
 
-      <!-- Host Unlock Card -->
+      <!-- Organizer Unlock -->
       <div id="host-login-card" class="card">
         <div class="card-header">
-          <h1 class="card-title-lg">Host Controls</h1>
-          <p class="card-subtitle">Enter the host passcode you created for this group.</p>
+          <h1 class="card-title-lg">Organizer Controls</h1>
+          <p class="card-subtitle">Enter the organizer passcode you created for this group.</p>
         </div>
         <form id="host-login-form" class="form-stack">
           <div class="field">
-            <label for="host-pin-input">Host Passcode</label>
+            <label for="host-pin-input">Organizer Passcode</label>
             <div class="pin-wrap">
-              <input type="password" id="host-pin-input" placeholder="Enter your host passcode" required>
+              <input type="password" id="host-pin-input" placeholder="Enter your passcode" required>
               <button type="button" class="pin-toggle" data-toggle-pin="host-pin-input">Show</button>
             </div>
           </div>
-          <button type="submit" class="btn btn-primary btn-lg btn-full">Open Host Controls</button>
+          <button type="submit" class="btn btn-primary btn-lg btn-full">Open Organizer Controls</button>
         </form>
       </div>
 
-      <!-- Unlocked Host Checklist -->
+      <!-- Unlocked Organizer Checklist -->
       <div id="host-content" class="hidden">
-        <!-- Step 1: Share Invite Link -->
-        <div class="card">
+        <!-- Step 1: Add everyone's names -->
+        <div class="card card-featured">
           <div class="host-step-head">
             <span class="step-num">1</span>
             <div>
-              <h2 class="card-title">Invite everyone to join</h2>
-              <p class="card-subtitle">Send this link or group code to your family or group chat.</p>
+              <h2 class="card-title">Add everyone's names (<span id="host-people-count">0</span>)</h2>
+              <p class="card-subtitle">Type each person's name and tap Add (include yourself if you are playing too!).</p>
             </div>
           </div>
 
-          <div class="invite-code-box">
-            <span class="invite-code-label">Group Code</span>
-            <span class="invite-code-big" id="host-group-code"></span>
-          </div>
+          <form id="host-add-name-form" class="add-name-row">
+            <label for="host-new-name" class="sr-only">Person's name</label>
+            <input type="text" id="host-new-name" placeholder="Type a name (e.g. Mom, Uncle Ben, Mia)" autocomplete="off" required>
+            <button type="submit" class="btn btn-primary" id="host-add-name-btn">Add</button>
+          </form>
 
-          <div class="button-row">
-            <button type="button" class="btn btn-primary btn-lg" id="host-share-btn">Share Invite Link</button>
-            <button type="button" class="btn btn-secondary btn-lg" id="host-copy-btn">Copy Link</button>
-          </div>
+          <details class="optional-details" id="bulk-add-details" style="margin-top:0.85rem; margin-bottom:1.1rem;">
+            <summary>+ Add several names at once</summary>
+            <form id="host-bulk-add-form" class="form-stack" style="margin-top:0.75rem;">
+              <div class="field">
+                <label for="host-bulk-names">Enter names separated by a new line or comma</label>
+                <textarea id="host-bulk-names" placeholder="Mom&#10;Dad&#10;Uncle Ben&#10;Mia&#10;Leo"></textarea>
+              </div>
+              <button type="submit" class="btn btn-secondary" id="host-bulk-add-btn">Add All Names</button>
+            </form>
+          </details>
 
-          <div id="host-join-reminder" class="alert alert-info hidden" style="margin-top:1rem; margin-bottom:0;">
-            Are you also playing in this gift exchange?
-            <button type="button" class="text-btn-inline" id="host-join-self-btn">Add yourself as a player &rarr;</button>
-          </div>
+          <div id="host-participants-list" class="list-stack"></div>
         </div>
 
-        <!-- Step 2: Check who joined -->
+        <!-- Step 2: Optional pair rules -->
         <div class="card">
           <div class="host-step-head">
             <span class="step-num">2</span>
             <div>
-              <h2 class="card-title">People who joined (<span id="host-people-count">0</span>)</h2>
-              <p class="card-subtitle">If someone forgets their secret code, tap "Copy 1-Tap Link" and send it privately to them.</p>
-            </div>
-          </div>
-          <div id="host-participants-list" class="list-stack"></div>
-        </div>
-
-        <!-- Step 3: Optional no-match pairs -->
-        <div class="card">
-          <div class="host-step-head">
-            <span class="step-num">3</span>
-            <div>
               <h2 class="card-title">Keep certain pairs apart (optional)</h2>
-              <p class="card-subtitle">For example, stop spouses or siblings from drawing each other.</p>
+              <p class="card-subtitle">Stop spouses, partners, or siblings from drawing each other.</p>
             </div>
           </div>
 
@@ -429,13 +322,13 @@
           <div id="host-exclusions-list" class="list-stack"></div>
         </div>
 
-        <!-- Step 4: Draw Names -->
-        <div class="card card-featured">
+        <!-- Step 3: Draw names -->
+        <div class="card">
           <div class="host-step-head">
-            <span class="step-num">4</span>
+            <span class="step-num">3</span>
             <div>
               <h2 class="card-title">Draw Secret Santa names</h2>
-              <p class="card-subtitle">Only do this once everyone has joined.</p>
+              <p class="card-subtitle">Tap once all names and pair rules are ready.</p>
             </div>
           </div>
 
@@ -447,7 +340,27 @@
           </div>
         </div>
 
-        <!-- Step 5: Edit Event Info (collapsed by default to stay uncluttered) -->
+        <!-- Step 4: Share one link -->
+        <div class="card card-featured">
+          <div class="host-step-head">
+            <span class="step-num">4</span>
+            <div>
+              <h2 class="card-title">Share this link with everyone</h2>
+              <p class="card-subtitle">Send this one link to your family or group chat. Everyone just taps their own name to see who they got!</p>
+            </div>
+          </div>
+
+          <div class="copy-row" style="margin-bottom:0.85rem;">
+            <input type="text" id="host-share-link-input" readonly>
+          </div>
+
+          <div class="button-row">
+            <button type="button" class="btn btn-primary btn-lg" id="host-share-btn">Share to Group Chat</button>
+            <button type="button" class="btn btn-secondary btn-lg" id="host-copy-btn">Copy Link</button>
+          </div>
+        </div>
+
+        <!-- Step 5: Edit Event Info -->
         <div class="card">
           <details class="optional-details">
             <summary class="summary-heading">Edit event details (name, budget, date, place)</summary>

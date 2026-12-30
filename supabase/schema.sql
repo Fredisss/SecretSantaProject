@@ -838,3 +838,170 @@ grant execute on function public.admin_add_exclusion(text, text, uuid, uuid, boo
 grant execute on function public.admin_remove_exclusion(text, text, uuid) to anon, authenticated;
 grant execute on function public.admin_draw_names(text, text) to anon, authenticated;
 grant execute on function public.admin_reset_draw(text, text) to anon, authenticated;
+
+-- ============================================================
+-- 7. Host-Managed Names & Tap-Your-Name Reveal Migration
+-- ============================================================
+
+alter table public.participants
+  add column if not exists opened_at timestamptz;
+
+create or replace function public.open_participant_by_id(
+  p_code text,
+  p_participant_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, extensions
+as $$
+declare
+  v_group public.groups;
+  v_participant public.participants;
+  v_recipient public.participants;
+  v_match jsonb := null;
+begin
+  select * into v_group
+  from public.groups
+  where code = upper(trim(coalesce(p_code, '')));
+
+  if not found then
+    raise exception 'Group not found.';
+  end if;
+
+  select * into v_participant
+  from public.participants
+  where group_id = v_group.id and id = p_participant_id;
+
+  if not found then
+    raise exception 'Participant not found in this group.';
+  end if;
+
+  if v_group.status = 'drawn' then
+    select r.* into v_recipient
+    from public.matches m
+    join public.participants r on r.id = m.recipient_id
+    where m.group_id = v_group.id and m.giver_id = v_participant.id;
+
+    if found then
+      v_match := jsonb_build_object(
+        'name', v_recipient.name,
+        'wishlist', v_recipient.wishlist,
+        'dislikes', v_recipient.dislikes,
+        'gift_links', v_recipient.gift_links
+      );
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'group', jsonb_build_object(
+      'code', v_group.code,
+      'title', v_group.title,
+      'organizer_name', v_group.organizer_name,
+      'budget', v_group.budget,
+      'exchange_date', v_group.exchange_date,
+      'location', v_group.location,
+      'notes', v_group.notes,
+      'status', v_group.status
+    ),
+    'participant', jsonb_build_object(
+      'id', v_participant.id,
+      'name', v_participant.name,
+      'reveal_token', v_participant.reveal_token,
+      'wishlist', v_participant.wishlist,
+      'dislikes', v_participant.dislikes,
+      'gift_links', v_participant.gift_links,
+      'opened_at', v_participant.opened_at
+    ),
+    'match', v_match
+  );
+end;
+$$;
+
+create or replace function public.mark_match_opened(
+  p_code text,
+  p_participant_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, extensions
+as $$
+declare
+  v_group public.groups;
+begin
+  select * into v_group
+  from public.groups
+  where code = upper(trim(coalesce(p_code, '')));
+
+  if not found then
+    raise exception 'Group not found.';
+  end if;
+
+  if v_group.status = 'drawn' then
+    update public.participants
+    set opened_at = coalesce(opened_at, now())
+    where group_id = v_group.id and id = p_participant_id;
+  end if;
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.admin_add_participant(
+  p_code text,
+  p_admin_pin text,
+  p_name text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, extensions
+as $$
+declare
+  v_group public.groups;
+  v_clean_name text := trim(coalesce(p_name, ''));
+  v_name_key text := lower(trim(coalesce(p_name, '')));
+  v_token text;
+begin
+  v_group := private.verify_admin_group(p_code, p_admin_pin);
+
+  if v_group.status <> 'open' then
+    raise exception 'Start over / reset the draw before adding new names.';
+  end if;
+
+  if length(v_clean_name) < 2 then
+    raise exception 'Please enter a name (at least 2 letters).';
+  end if;
+
+  if exists (
+    select 1 from public.participants
+    where group_id = v_group.id and name_key = v_name_key
+  ) then
+    raise exception '"%" is already on the list.', v_clean_name;
+  end if;
+
+  v_token := encode(gen_random_bytes(16), 'hex');
+
+  insert into public.participants (
+    group_id, name, name_key, pin_hash, reveal_token
+  )
+  values (
+    v_group.id,
+    v_clean_name,
+    v_name_key,
+    crypt(v_token, gen_salt('bf')),
+    v_token
+  );
+
+  return public.admin_get_group(p_code, p_admin_pin);
+end;
+$$;
+
+revoke execute on function public.open_participant_by_id(text, uuid) from public;
+revoke execute on function public.mark_match_opened(text, uuid) from public;
+revoke execute on function public.admin_add_participant(text, text, text) from public;
+
+grant execute on function public.open_participant_by_id(text, uuid) to anon, authenticated;
+grant execute on function public.mark_match_opened(text, uuid) to anon, authenticated;
+grant execute on function public.admin_add_participant(text, text, text) to anon, authenticated;

@@ -1,16 +1,15 @@
 (function () {
   const DB = window.SecretSantaDB;
   const RECENT_KEY = "secret_santa_recent_groups_v1";
-  const SAVED_PROFILES_KEY = "secret_santa_saved_profiles_v1";
 
-  const SCREENS = ["home", "create", "group", "join", "signin", "me", "host"];
+  const SCREENS = ["home", "create", "group", "me", "host"];
 
   const state = {
     code: null,
     group: null,
-    selectedSignInName: null,
+    pendingPerson: null, // { id, name } waiting on "Are you [Name]?" confirmation
     portalData: null,
-    matchRevealed: false,
+    matchHidden: false,
     adminPin: null,
     adminData: null
   };
@@ -43,7 +42,7 @@
     const url = new URL(window.location.href);
     url.search = "";
     url.hash = "";
-    url.searchParams.set("code", code);
+    url.searchParams.set("group", code);
     if (extraParams) {
       Object.entries(extraParams).forEach(([k, v]) => {
         if (v) url.searchParams.set(k, v);
@@ -99,7 +98,7 @@
       });
   }
 
-  // Device memory: recent groups & remembered participant per group
+  // Recent groups
   function getRecentGroups() {
     try {
       const raw = localStorage.getItem(RECENT_KEY);
@@ -116,32 +115,28 @@
     renderRecentGroups();
   }
 
-  function getSavedProfiles() {
-    try {
-      const raw = localStorage.getItem(SAVED_PROFILES_KEY);
-      return raw ? JSON.parse(raw) : {};
-    } catch (_) {
-      return {};
+  function renderRecentGroups() {
+    const list = getRecentGroups();
+    const section = $("recent-groups-section");
+    const container = $("recent-groups-list");
+    if (!list.length) {
+      section.classList.add("hidden");
+      return;
     }
-  }
-
-  function getSavedProfile(code) {
-    if (!code) return null;
-    return getSavedProfiles()[code] || null;
-  }
-
-  function saveProfile(code, name, token) {
-    if (!code || !token) return;
-    const all = getSavedProfiles();
-    all[code] = { name, token };
-    localStorage.setItem(SAVED_PROFILES_KEY, JSON.stringify(all));
-  }
-
-  function clearSavedProfile(code) {
-    if (!code) return;
-    const all = getSavedProfiles();
-    delete all[code];
-    localStorage.setItem(SAVED_PROFILES_KEY, JSON.stringify(all));
+    section.classList.remove("hidden");
+    container.innerHTML = list
+      .map(
+        (g) => `
+          <button type="button" class="recent-card" data-open-code="${escapeHtml(g.code)}">
+            <div>
+              <div class="recent-card-title">${escapeHtml(g.title)}</div>
+              <div class="recent-card-sub">Tap to open</div>
+            </div>
+            <span class="recent-arrow" aria-hidden="true">&rarr;</span>
+          </button>
+        `
+      )
+      .join("");
   }
 
   // Screen switching
@@ -170,9 +165,9 @@
   function goHome(updateUrl = true) {
     state.code = null;
     state.group = null;
-    state.selectedSignInName = null;
+    state.pendingPerson = null;
     state.portalData = null;
-    state.matchRevealed = false;
+    state.matchHidden = false;
     state.adminPin = null;
     state.adminData = null;
 
@@ -181,35 +176,7 @@
     showScreen("home");
   }
 
-  function renderRecentGroups() {
-    const list = getRecentGroups();
-    const section = $("recent-groups-section");
-    const container = $("recent-groups-list");
-    if (!list.length) {
-      section.classList.add("hidden");
-      return;
-    }
-    section.classList.remove("hidden");
-    container.innerHTML = list
-      .map((g) => {
-        const saved = getSavedProfile(g.code);
-        const sub = saved
-          ? `Code: ${g.code} · Signed in as ${saved.name}`
-          : `Code: ${g.code}`;
-        return `
-          <button type="button" class="recent-card" data-open-code="${escapeHtml(g.code)}">
-            <div>
-              <div class="recent-card-title">${escapeHtml(g.title)}</div>
-              <div class="recent-card-sub">${escapeHtml(sub)}</div>
-            </div>
-            <span class="recent-arrow" aria-hidden="true">&rarr;</span>
-          </button>
-        `;
-      })
-      .join("");
-  }
-
-  // Open a group by code
+  // Open a group
   async function openGroup(code, options = {}) {
     const cleanCode = String(code || "").trim().toUpperCase();
     if (!cleanCode) return;
@@ -218,11 +185,11 @@
       const groupData = await DB.getGroupPublic(cleanCode);
       state.code = groupData.code;
       state.group = groupData;
+      state.pendingPerson = null;
 
       if (!options.keepSession) {
-        state.selectedSignInName = null;
         state.portalData = null;
-        state.matchRevealed = false;
+        state.matchHidden = false;
         state.adminPin = null;
         state.adminData = null;
       }
@@ -230,15 +197,15 @@
       rememberGroup(groupData.code, groupData.title);
 
       if (options.updateUrl !== false) {
-        const urlParams = { code: groupData.code };
+        const urlParams = { group: groupData.code };
         if (options.token) urlParams.token = options.token;
         setUrlParams(urlParams, Boolean(options.replaceUrl));
       }
 
-      renderGroupLobby();
+      renderGroupPage();
 
       if (options.token) {
-        await openParticipantByToken(options.token);
+        await openPersonByToken(options.token);
         return;
       }
 
@@ -253,7 +220,7 @@
 
       showScreen("group");
     } catch (err) {
-      showToast(err.message || "Could not find that group code.", true);
+      showToast(err.message || "Could not find that group.", true);
       if (!state.group) goHome(false);
     }
   }
@@ -262,25 +229,26 @@
     if (!state.code) return;
     state.group = await DB.getGroupPublic(state.code);
     rememberGroup(state.group.code, state.group.title);
-    renderGroupLobby();
+    renderGroupPage();
   }
 
   // =========================================================
-  // RENDER: GROUP LOBBY
+  // RENDER: GROUP PAGE (SHARED LINK — TAP YOUR NAME)
   // =========================================================
-  function renderGroupLobby() {
+  function renderGroupPage() {
     const g = state.group;
     if (!g) return;
 
     const isDrawn = g.status === "drawn";
+    const participants = g.participants || [];
     const statusText = isDrawn
-      ? "Names are drawn — time to see who you got!"
-      : "Open for people to join";
+      ? "Names are ready — tap your name below!"
+      : "Getting ready — names not drawn yet";
 
     $("event-banner").innerHTML = `
       <span class="status-pill ${isDrawn ? "drawn" : "open"}">${statusText}</span>
       <h1 class="event-title">${escapeHtml(g.title)}</h1>
-      <div class="event-organizer">Hosted by ${escapeHtml(g.organizer_name)} · Group Code: <strong>${escapeHtml(g.code)}</strong></div>
+      <div class="event-organizer">Organized by ${escapeHtml(g.organizer_name)}</div>
 
       <div class="event-meta">
         <div class="meta-item">
@@ -300,157 +268,96 @@
       ${g.notes ? `<div class="event-notes">${escapeHtml(g.notes)}</div>` : ""}
     `;
 
-    // Roster chips
-    const participants = g.participants || [];
-    $("roster-count").textContent =
-      participants.length === 1 ? "1 person" : `${participants.length} people`;
+    // Picker vs Confirmation card
+    const showingConfirm = Boolean(state.pendingPerson);
+    $("picker-card").classList.toggle("hidden", showingConfirm);
+    $("confirm-card").classList.toggle("hidden", !showingConfirm);
 
-    const chipsEl = $("roster-chips");
-    if (!participants.length) {
-      chipsEl.innerHTML = `<span class="empty-state">Nobody has joined yet. Be the first!</span>`;
-    } else {
-      chipsEl.innerHTML = participants
-        .map((p) => `<span class="chip">${escapeHtml(p.name)}</span>`)
-        .join("");
-    }
-
-    // Guided Action Card (adapts cleanly to user's situation)
-    const saved = getSavedProfile(g.code);
-    const savedStillInGroup =
-      saved && participants.some((p) => p.name.toLowerCase() === saved.name.toLowerCase());
-    if (saved && !savedStillInGroup) {
-      clearSavedProfile(g.code);
-    }
-
-    const actionCard = $("group-action-card");
-
-    if (savedStillInGroup) {
-      actionCard.innerHTML = `
-        <h2 class="card-title">Welcome back, ${escapeHtml(saved.name)}!</h2>
-        <p class="card-subtitle" style="margin-bottom:1.15rem;">
-          ${isDrawn
-            ? "Names have been drawn. Tap below to see who you got!"
-            : "Tap below to check status or update your gift ideas."}
-        </p>
-        <div class="button-stack">
-          <button type="button" class="btn ${isDrawn ? "btn-accent" : "btn-primary"} btn-lg btn-full" id="lobby-continue-saved-btn">
-            ${isDrawn ? `See Who ${escapeHtml(saved.name)} Got` : `Continue as ${escapeHtml(saved.name)}`}
-          </button>
-          <div class="button-row">
-            ${!isDrawn ? `<button type="button" class="btn btn-secondary" id="lobby-join-btn">Add Another Person</button>` : ""}
-            <button type="button" class="btn btn-secondary" id="lobby-signin-btn">Sign In as Someone Else</button>
-          </div>
-        </div>
-      `;
-
-      $("lobby-continue-saved-btn").addEventListener("click", () => {
-        openParticipantByToken(saved.token);
-      });
-    } else if (!isDrawn) {
-      actionCard.innerHTML = `
-        <h2 class="card-title">What would you like to do?</h2>
-        <p class="card-subtitle" style="margin-bottom:1.15rem;">
-          First time here? Tap the green button to add your name.
-        </p>
-        <div class="button-stack">
-          <button type="button" class="btn btn-primary btn-lg btn-full" id="lobby-join-btn">
-            I'm New — Join This Group
-          </button>
-          ${
-            participants.length > 0
-              ? `<button type="button" class="btn btn-secondary btn-lg btn-full" id="lobby-signin-btn">
-                  I Already Joined — Update My Gift Ideas
-                </button>`
-              : ""
-          }
-        </div>
-      `;
-    } else {
-      actionCard.innerHTML = `
-        <h2 class="card-title">Names are ready!</h2>
-        <p class="card-subtitle" style="margin-bottom:1.15rem;">
-          Tap below, pick your name, and enter your secret code to see who you are buying a gift for.
-        </p>
-        <button type="button" class="btn btn-accent btn-lg btn-full" id="lobby-signin-btn">
-          See Who I Got
-        </button>
-      `;
-    }
-
-    const joinBtn = $("lobby-join-btn");
-    if (joinBtn) {
-      joinBtn.addEventListener("click", () => openJoinScreen());
-    }
-
-    const signInBtn = $("lobby-signin-btn");
-    if (signInBtn) {
-      signInBtn.addEventListener("click", () => openSignInScreen());
-    }
-  }
-
-  // =========================================================
-  // SCREEN: JOIN GROUP
-  // =========================================================
-  function openJoinScreen(prefillName = "") {
-    if (!state.group) return;
-    if (state.group.status === "drawn") {
-      showToast("Names have already been drawn for this group.", true);
+    if (showingConfirm) {
+      $("confirm-name").textContent = state.pendingPerson.name;
+      $("confirm-subtext").textContent = isDrawn
+        ? "Make sure nobody else is looking at your screen!"
+        : "You can add your gift ideas while waiting for the draw.";
+      $("confirm-yes-btn").textContent = isDrawn
+        ? `Yes, I'm ${state.pendingPerson.name} — Show Who I Got`
+        : `Yes, I'm ${state.pendingPerson.name}`;
       return;
     }
-    $("join-group-title").textContent = state.group.title;
-    $("join-participant-form").reset();
-    if (prefillName) {
-      $("join-name").value = prefillName;
-    }
-    showScreen("join");
-  }
-
-  // =========================================================
-  // SCREEN: SIGN IN (TAP YOUR NAME)
-  // =========================================================
-  function openSignInScreen() {
-    if (!state.group) return;
-    const participants = state.group.participants || [];
-    state.selectedSignInName = null;
-
-    const grid = $("signin-name-grid");
-    const form = $("signin-pin-form");
-    $("signin-host-name").textContent = state.group.organizer_name || "the host";
-    form.classList.add("hidden");
-    $("signin-pin-input").value = "";
 
     if (!participants.length) {
-      grid.innerHTML = `<p class="empty-state">Nobody has joined this group yet.</p>`;
-    } else {
-      grid.innerHTML = participants
-        .map(
-          (p) => `
-            <button type="button" class="name-pick-btn" data-pick-name="${escapeHtml(p.name)}">
-              ${escapeHtml(p.name)}
-            </button>
-          `
-        )
-        .join("");
+      $("picker-heading").textContent = "Waiting for names";
+      $("picker-subtitle").textContent = `${g.organizer_name} has not added the names yet. Check back soon!`;
+      $("name-picker-grid").innerHTML = "";
+      return;
     }
 
-    showScreen("signin");
+    if (isDrawn) {
+      $("picker-heading").textContent = "Tap your name to see who you got!";
+      $("picker-subtitle").textContent = "Only tap your own name so you don't spoil someone else's surprise.";
+    } else {
+      $("picker-heading").textContent = "Tap your name to add gift ideas";
+      $("picker-subtitle").textContent = `${g.organizer_name} has not drawn names yet, but you can pick your name and write what gifts you like.`;
+    }
+
+    $("name-picker-grid").innerHTML = participants
+      .map((p) => {
+        let tag = "";
+        if (isDrawn && p.has_opened) {
+          tag = `<span class="name-pick-tag">Checked ✓</span>`;
+        } else if (!isDrawn && p.has_wishlist) {
+          tag = `<span class="name-pick-tag">Gift ideas added ✓</span>`;
+        }
+        return `
+          <button
+            type="button"
+            class="name-pick-btn"
+            data-pick-id="${escapeHtml(p.id)}"
+            data-pick-name="${escapeHtml(p.name)}"
+          >
+            <span>${escapeHtml(p.name)}</span>
+            ${tag}
+          </button>
+        `;
+      })
+      .join("");
   }
 
   // =========================================================
-  // SCREEN: MY SECRET SANTA (MATCH & WISHLIST)
+  // SCREEN: MY SECRET SANTA (MATCH & GIFT IDEAS)
   // =========================================================
-  async function openParticipantByToken(token) {
+  async function openPersonById(participantId) {
     try {
-      const data = await DB.getParticipantPortal({ code: state.code, token });
+      const data = await DB.openParticipantById({ code: state.code, participantId });
       state.portalData = data;
-      state.matchRevealed = false;
-      saveProfile(state.code, data.participant.name, data.participant.reveal_token);
+      state.matchHidden = false;
+      state.pendingPerson = null;
+
+      if (data.group.status === "drawn" && data.match) {
+        // Record that this person opened their match (fire-and-forget safe)
+        DB.markMatchOpened({ code: state.code, participantId }).catch(() => {});
+      }
+
       renderMyScreen();
       showScreen("me");
     } catch (err) {
-      clearSavedProfile(state.code);
-      showToast(err.message || "Could not open your profile. Please sign in with your name and secret code.", true);
-      renderGroupLobby();
+      showToast(err.message || "Could not load your Secret Santa.", true);
+    }
+  }
+
+  async function openPersonByToken(token) {
+    try {
+      const data = await DB.getParticipantPortal({ code: state.code, token });
+      state.portalData = data;
+      state.matchHidden = false;
+      state.pendingPerson = null;
+      if (data.group.status === "drawn" && data.match) {
+        DB.markMatchOpened({ code: state.code, participantId: data.participant.id }).catch(() => {});
+      }
+      renderMyScreen();
+      showScreen("me");
+    } catch (err) {
+      showToast(err.message || "Could not open that link.", true);
+      renderGroupPage();
       showScreen("group");
     }
   }
@@ -463,24 +370,15 @@
     const g = data.group;
     const m = data.match;
     const isDrawn = g.status === "drawn";
-    const hostName = (state.group && state.group.organizer_name) || "the host";
+    const hostName = g.organizer_name || (state.group && state.group.organizer_name) || "the organizer";
 
     $("me-greeting").textContent = `Hi, ${p.name}!`;
-    $("me-switch-name").textContent = p.name;
     $("me-group-subtitle").textContent = g.title;
 
-    $("me-personal-link").value = buildGroupUrl(g.code, { token: p.reveal_token });
     $("edit-wishlist").value = p.wishlist || "";
     $("edit-dislikes").value = p.dislikes || "";
     $("edit-links").value = p.gift_links || "";
     $("edit-links-details").open = Boolean(p.gift_links && p.gift_links.trim());
-
-    // 3-step visual progress
-    $("me-progress").innerHTML = `
-      <div class="prog-step done">1. You Joined ✓</div>
-      <div class="prog-step ${isDrawn ? "done" : "active"}">2. Names Drawn ${isDrawn ? "✓" : "..."}</div>
-      <div class="prog-step ${isDrawn ? (state.matchRevealed ? "done" : "active") : ""}">3. See Match ${state.matchRevealed ? "✓" : ""}</div>
-    `;
 
     const matchArea = $("me-match-area");
 
@@ -488,10 +386,9 @@
       matchArea.innerHTML = `
         <div class="reveal-box">
           <div class="reveal-gift-icon" aria-hidden="true">⏳</div>
-          <h2 class="card-title">You are in the draw!</h2>
+          <h2 class="card-title">Names have not been drawn yet</h2>
           <p class="reveal-secret-note" style="margin-bottom:0;">
-            Waiting for <strong>${escapeHtml(hostName)}</strong> to draw names once everyone joins.
-            Come back to this page later to see who you got.
+            Check back once <strong>${escapeHtml(hostName)}</strong> draws names. You can write your gift ideas below right now!
           </p>
         </div>
       `;
@@ -501,25 +398,25 @@
     if (!m) {
       matchArea.innerHTML = `
         <div class="alert alert-warn">
-          We could not find your match yet. Please check with ${escapeHtml(hostName)}.
+          We could not find a match for you yet. Please check with ${escapeHtml(hostName)}.
         </div>
       `;
       return;
     }
 
-    if (!state.matchRevealed) {
+    if (state.matchHidden) {
       matchArea.innerHTML = `
         <div class="reveal-box">
           <div class="reveal-gift-icon" aria-hidden="true">🎁</div>
-          <h2 class="card-title">Your Secret Santa match is ready!</h2>
-          <p class="reveal-secret-note">Make sure nobody is looking at your screen, then tap the button below.</p>
-          <button type="button" class="btn btn-accent btn-lg btn-full" id="reveal-match-btn">
-            Tap to See Who I Got
+          <h2 class="card-title">Your Secret Santa name is hidden</h2>
+          <p class="reveal-secret-note">Tap below whenever you want to look at it again.</p>
+          <button type="button" class="btn btn-accent btn-lg btn-full" id="show-match-again-btn">
+            Show Who I Got
           </button>
         </div>
       `;
-      $("reveal-match-btn").addEventListener("click", () => {
-        state.matchRevealed = true;
+      $("show-match-again-btn").addEventListener("click", () => {
+        state.matchHidden = false;
         renderMyScreen();
       });
       return;
@@ -560,7 +457,7 @@
         <div class="wishlist-grid">
           <div class="wishlist-block">
             <h4>What ${escapeHtml(m.name)} would like</h4>
-            <p>${m.wishlist ? escapeHtml(m.wishlist) : "They have not written gift ideas yet. Check back soon!"}</p>
+            <p>${m.wishlist ? escapeHtml(m.wishlist) : "They have not written gift ideas yet. Check back later!"}</p>
           </div>
           ${
             m.dislikes
@@ -583,13 +480,13 @@
     `;
 
     $("hide-match-btn").addEventListener("click", () => {
-      state.matchRevealed = false;
+      state.matchHidden = true;
       renderMyScreen();
     });
   }
 
   // =========================================================
-  // SCREEN: HOST CONTROLS
+  // SCREEN: ORGANIZER CONTROLS
   // =========================================================
   async function unlockHost(pin) {
     try {
@@ -598,7 +495,7 @@
       state.adminData = data;
       renderHostScreen();
     } catch (err) {
-      showToast(err.message || "Wrong host passcode. Please try again.", true);
+      showToast(err.message || "Wrong organizer passcode. Please try again.", true);
     }
   }
 
@@ -615,34 +512,31 @@
     const exclusions = data.exclusions || [];
     const isDrawn = g.status === "drawn";
 
-    // Step 1: Invite code & host join reminder
-    $("host-group-code").textContent = g.code;
-    const hostJoined = participants.some(
-      (p) => p.name.toLowerCase() === String(g.organizer_name || "").trim().toLowerCase()
-    );
-    $("host-join-reminder").classList.toggle("hidden", isDrawn || hostJoined);
-
-    // Step 2: Participants
+    // Step 1: Add & list names
     $("host-people-count").textContent = String(participants.length);
+    $("host-new-name").disabled = isDrawn;
+    $("host-add-name-btn").disabled = isDrawn;
+    $("bulk-add-details").classList.toggle("hidden", isDrawn);
+
     const partListEl = $("host-participants-list");
     if (!participants.length) {
-      partListEl.innerHTML = `<div class="empty-state">Nobody has joined yet. Share the invite link above!</div>`;
+      partListEl.innerHTML = `<div class="empty-state">No names added yet. Type your first name above!</div>`;
     } else {
       partListEl.innerHTML = participants
-        .map(
-          (p) => `
+        .map((p) => {
+          const statusBadge = isDrawn
+            ? p.has_opened
+              ? `<span class="status-tag-opened">Checked match ✓</span>`
+              : `<span class="status-tag-waiting">Has not checked yet</span>`
+            : `<span class="list-item-sub">${p.has_wishlist ? "Gift ideas added" : "Ready"}</span>`;
+
+          return `
             <div class="list-item">
               <div class="list-item-info">
                 <span class="list-item-name">${escapeHtml(p.name)}</span>
-                <span class="list-item-sub">${p.has_wishlist ? "Added gift ideas" : "No gift ideas yet"}</span>
+                <div>${statusBadge}</div>
               </div>
               <div class="list-item-actions">
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  data-copy-token="${escapeHtml(p.reveal_token)}"
-                  data-copy-name="${escapeHtml(p.name)}"
-                >Copy 1-Tap Link</button>
                 ${
                   !isDrawn
                     ? `<button
@@ -651,22 +545,27 @@
                         data-remove-participant="${escapeHtml(p.id)}"
                         data-remove-name="${escapeHtml(p.name)}"
                       >Remove</button>`
-                    : ""
+                    : `<button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        data-copy-token="${escapeHtml(p.reveal_token)}"
+                        data-copy-name="${escapeHtml(p.name)}"
+                      >Direct Link</button>`
                 }
               </div>
             </div>
-          `
-        )
+          `;
+        })
         .join("");
     }
 
-    // Step 3: Keep pairs apart
+    // Step 2: Keep pairs apart
     const giverSelect = $("excl-giver");
     const recipientSelect = $("excl-recipient");
     const addExclBtn = $("host-add-excl-btn");
 
     if (participants.length < 2) {
-      const emptyOpt = `<option value="">Need at least 2 people first</option>`;
+      const emptyOpt = `<option value="">Add at least 2 names first</option>`;
       giverSelect.innerHTML = emptyOpt;
       recipientSelect.innerHTML = emptyOpt;
       addExclBtn.disabled = true;
@@ -708,32 +607,36 @@
         .join("");
     }
 
-    // Step 4: Draw Names
+    // Step 3: Draw names
     const statusBox = $("host-draw-status");
     const drawBtn = $("host-draw-btn");
     const resetBtn = $("host-reset-btn");
 
     if (isDrawn) {
+      const openedCount = participants.filter((p) => p.has_opened).length;
       statusBox.className = "alert alert-info";
-      statusBox.textContent = `All done! Names were drawn for ${participants.length} people. Tell everyone to open the group link to see who they got.`;
+      statusBox.textContent = `All drawn for ${participants.length} people! (${openedCount} of ${participants.length} have checked their match so far.) Share the link below.`;
       drawBtn.classList.add("hidden");
       resetBtn.classList.remove("hidden");
     } else if (participants.length < 3) {
       const needed = 3 - participants.length;
       statusBox.className = "alert alert-warn";
-      statusBox.textContent = `You have ${participants.length} ${participants.length === 1 ? "person" : "people"}. You need ${needed} more before you can draw names (minimum 3).`;
+      statusBox.textContent = `Add ${needed} more ${needed === 1 ? "name" : "names"} in Step 1 before drawing (minimum 3 people).`;
       drawBtn.classList.remove("hidden");
       drawBtn.disabled = true;
       resetBtn.classList.add("hidden");
     } else {
       statusBox.className = "alert alert-info";
-      statusBox.textContent = `${participants.length} people have joined and are ready!`;
+      statusBox.textContent = `${participants.length} people are ready! Tap below to secretly match everyone.`;
       drawBtn.classList.remove("hidden");
       drawBtn.disabled = false;
       resetBtn.classList.add("hidden");
     }
 
-    // Step 5: Edit event form
+    // Step 4: Share link
+    $("host-share-link-input").value = buildGroupUrl(g.code);
+
+    // Step 5: Edit event
     $("host-edit-title").value = g.title || "";
     $("host-edit-budget").value = g.budget || "";
     $("host-edit-date").value = g.exchange_date || "";
@@ -756,12 +659,13 @@
       toggle.textContent = showing ? "Show" : "Hide";
     });
 
-    // Global "Back to Group" links
-    document.addEventListener("click", (e) => {
+    // Global Back to Group Page
+    document.addEventListener("click", async (e) => {
       if (!e.target.closest("[data-back-group]")) return;
       if (state.code) {
-        setUrlParams({ code: state.code }, true);
-        renderGroupLobby();
+        state.pendingPerson = null;
+        setUrlParams({ group: state.code }, true);
+        await refreshPublicGroup();
         showScreen("group");
       } else {
         goHome(true);
@@ -780,7 +684,7 @@
       openGroup(card.dataset.openCode);
     });
 
-    // Home: open by group code
+    // Home fallback code form
     $("home-join-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const code = $("home-group-code").value.trim().toUpperCase();
@@ -788,7 +692,7 @@
       await openGroup(code);
     });
 
-    // Create new group
+    // Create group
     $("create-group-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
@@ -805,7 +709,7 @@
           notes: $("create-notes").value
         });
         e.target.reset();
-        showToast(`Group created! Share code ${created.code} with everyone.`);
+        showToast("Group created! Now add everyone's names.");
         await openGroup(created.code, { openHost: true, adminPin });
       } catch (err) {
         showToast(err.message || "Could not create group.", true);
@@ -814,100 +718,42 @@
       }
     });
 
-    // Lobby -> Open Host Controls
+    // Group Page: tap a name -> show "Are you [Name]?" confirmation
+    $("name-picker-grid").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-pick-id]");
+      if (!btn) return;
+      state.pendingPerson = {
+        id: btn.dataset.pickId,
+        name: btn.dataset.pickName
+      };
+      renderGroupPage();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    $("confirm-yes-btn").addEventListener("click", async () => {
+      if (!state.pendingPerson) return;
+      const btn = $("confirm-yes-btn");
+      btn.disabled = true;
+      try {
+        await openPersonById(state.pendingPerson.id);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("confirm-no-btn").addEventListener("click", () => {
+      state.pendingPerson = null;
+      renderGroupPage();
+    });
+
+    // Open Organizer Controls
     $("open-host-btn").addEventListener("click", () => {
+      state.pendingPerson = null;
       renderHostScreen();
       showScreen("host");
     });
 
-    // Join Group form
-    $("join-participant-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const btn = e.target.querySelector('button[type="submit"]');
-      btn.disabled = true;
-      try {
-        const joined = await DB.joinGroup({
-          code: state.code,
-          name: $("join-name").value,
-          pin: $("join-pin").value,
-          wishlist: $("join-wishlist").value,
-          dislikes: $("join-dislikes").value,
-          giftLinks: $("join-links").value
-        });
-        e.target.reset();
-        await refreshPublicGroup();
-        if (state.adminPin) {
-          state.adminData = await DB.adminGetGroup({
-            code: state.code,
-            adminPin: state.adminPin
-          });
-        }
-        await openParticipantByToken(joined.reveal_token);
-        showToast(`You're in, ${joined.name}!`);
-      } catch (err) {
-        showToast(err.message || "Could not join group.", true);
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    // Sign In: Tap Your Name
-    $("signin-name-grid").addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-pick-name]");
-      if (!btn) return;
-      state.selectedSignInName = btn.dataset.pickName;
-      $("signin-selected-name").textContent = state.selectedSignInName;
-      $("signin-name-grid").classList.add("hidden");
-      $("signin-pin-form").classList.remove("hidden");
-      $("signin-pin-input").value = "";
-      $("signin-pin-input").focus();
-    });
-
-    $("signin-change-name-btn").addEventListener("click", () => {
-      state.selectedSignInName = null;
-      $("signin-name-grid").classList.remove("hidden");
-      $("signin-pin-form").classList.add("hidden");
-    });
-
-    $("signin-pin-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (!state.selectedSignInName) return;
-      const btn = e.target.querySelector('button[type="submit"]');
-      btn.disabled = true;
-      try {
-        const data = await DB.getParticipantPortal({
-          code: state.code,
-          name: state.selectedSignInName,
-          pin: $("signin-pin-input").value
-        });
-        e.target.reset();
-        $("signin-name-grid").classList.remove("hidden");
-        $("signin-pin-form").classList.add("hidden");
-        state.portalData = data;
-        state.matchRevealed = false;
-        saveProfile(state.code, data.participant.name, data.participant.reveal_token);
-        renderMyScreen();
-        showScreen("me");
-      } catch (err) {
-        showToast("That secret code did not match. Try again or ask the host for a 1-tap link.", true);
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    // My Secret Santa screen actions
-    $("me-switch-btn").addEventListener("click", () => {
-      clearSavedProfile(state.code);
-      state.portalData = null;
-      state.matchRevealed = false;
-      setUrlParams({ code: state.code }, true);
-      openSignInScreen();
-    });
-
-    $("copy-personal-link-btn").addEventListener("click", () => {
-      copyText($("me-personal-link").value, "Your private link was copied!");
-    });
-
+    // My Secret Santa: Save Gift Ideas
     $("update-wishlist-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!state.portalData) return;
@@ -924,8 +770,7 @@
         state.portalData.participant.wishlist = updated.wishlist;
         state.portalData.participant.dislikes = updated.dislikes;
         state.portalData.participant.gift_links = updated.gift_links;
-        await refreshPublicGroup();
-        showToast("Gift ideas saved!");
+        showToast("Your gift ideas have been saved!");
       } catch (err) {
         showToast(err.message || "Could not save gift ideas.", true);
       } finally {
@@ -933,7 +778,7 @@
       }
     });
 
-    // Host Controls unlock & lock
+    // Organizer unlock & lock
     $("host-login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const pin = $("host-pin-input").value.trim();
@@ -948,43 +793,93 @@
       renderHostScreen();
     });
 
-    // Host Step 1: Share or Copy Invite Link
-    $("host-share-btn").addEventListener("click", async () => {
-      if (!state.group) return;
-      const url = buildGroupUrl(state.group.code);
-      const text = `You're invited to ${state.group.title} Secret Santa! Tap the link to join (Group Code: ${state.group.code}):`;
-      if (navigator.share) {
+    // Organizer Step 1: Add one name
+    $("host-add-name-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.adminPin) return;
+      const input = $("host-new-name");
+      const name = input.value.trim();
+      if (!name) return;
+      const btn = $("host-add-name-btn");
+      btn.disabled = true;
+      try {
+        state.adminData = await DB.adminAddParticipant({
+          code: state.code,
+          adminPin: state.adminPin,
+          name
+        });
+        input.value = "";
+        input.focus();
+        await refreshPublicGroup();
+        renderHostScreen();
+        showToast(`Added ${name}!`);
+      } catch (err) {
+        showToast(err.message || "Could not add name.", true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Organizer Step 1: Bulk add names
+    $("host-bulk-add-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.adminPin) return;
+      const raw = $("host-bulk-names").value;
+      const names = raw
+        .split(/[\r\n,]+/)
+        .map((n) => n.trim())
+        .filter((n) => n.length >= 2);
+
+      if (!names.length) {
+        showToast("Type or paste at least one name.", true);
+        return;
+      }
+
+      const btn = $("host-bulk-add-btn");
+      btn.disabled = true;
+      let added = 0;
+      const skipped = [];
+
+      for (const name of names) {
         try {
-          await navigator.share({ title: state.group.title, text, url });
-          return;
+          state.adminData = await DB.adminAddParticipant({
+            code: state.code,
+            adminPin: state.adminPin,
+            name
+          });
+          added++;
         } catch (_) {
-          // User canceled or share unavailable; fall back to copy
+          skipped.push(name);
         }
       }
-      copyText(`${text} ${url}`, "Invite message and link copied! Paste it in your group chat.");
+
+      btn.disabled = false;
+      $("host-bulk-names").value = "";
+      $("bulk-add-details").open = false;
+      await refreshPublicGroup();
+      renderHostScreen();
+
+      if (added > 0 && skipped.length === 0) {
+        showToast(`Added ${added} ${added === 1 ? "name" : "names"}!`);
+      } else if (added > 0) {
+        showToast(`Added ${added} names (${skipped.length} skipped as duplicates).`);
+      } else {
+        showToast("Those names are already on the list.", true);
+      }
     });
 
-    $("host-copy-btn").addEventListener("click", () => {
-      if (!state.group) return;
-      copyText(buildGroupUrl(state.group.code), "Invite link copied!");
-    });
-
-    $("host-join-self-btn").addEventListener("click", () => {
-      openJoinScreen(state.group ? state.group.organizer_name : "");
-    });
-
-    // Host Step 2: Participant actions
+    // Organizer Step 1: Remove name or copy direct link
     $("host-participants-list").addEventListener("click", async (e) => {
       const copyBtn = e.target.closest("[data-copy-token]");
       if (copyBtn) {
         const link = buildGroupUrl(state.code, { token: copyBtn.dataset.copyToken });
-        copyText(link, `Private 1-tap link copied for ${copyBtn.dataset.copyName}. Send it only to them!`);
+        copyText(link, `Direct link copied for ${copyBtn.dataset.copyName}.`);
         return;
       }
 
       const removeBtn = e.target.closest("[data-remove-participant]");
       if (removeBtn && state.adminPin) {
-        if (!window.confirm(`Remove ${removeBtn.dataset.removeName} from the group?`)) {
+        if (!window.confirm(`Remove ${removeBtn.dataset.removeName} from the list?`)) {
           return;
         }
         try {
@@ -995,14 +890,14 @@
           });
           await refreshPublicGroup();
           renderHostScreen();
-          showToast(`${removeBtn.dataset.removeName} was removed.`);
+          showToast(`Removed ${removeBtn.dataset.removeName}.`);
         } catch (err) {
-          showToast(err.message || "Could not remove person.", true);
+          showToast(err.message || "Could not remove name.", true);
         }
       }
     });
 
-    // Host Step 3: Add / remove pair rules
+    // Organizer Step 2: Pair rules
     $("host-exclusion-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!state.adminPin) return;
@@ -1037,10 +932,10 @@
       }
     });
 
-    // Host Step 4: Draw / Reset
+    // Organizer Step 3: Draw & Reset
     $("host-draw-btn").addEventListener("click", async () => {
       if (!state.adminPin) return;
-      if (!window.confirm("Draw Secret Santa names now? Everyone will be able to see who they got right away.")) {
+      if (!window.confirm("Draw Secret Santa names now? You can then share the link with everyone.")) {
         return;
       }
       const btn = $("host-draw-btn");
@@ -1052,7 +947,7 @@
         });
         await refreshPublicGroup();
         renderHostScreen();
-        showToast("Secret Santa names have been drawn!");
+        showToast("Names drawn! Share the link in Step 4 below.");
       } catch (err) {
         showToast(err.message || "Could not draw names.", true);
       } finally {
@@ -1062,7 +957,7 @@
 
     $("host-reset-btn").addEventListener("click", async () => {
       if (!state.adminPin) return;
-      if (!window.confirm("Start over and erase all current matches? You will need to draw names again.")) {
+      if (!window.confirm("Start over and clear all current matches? You will need to draw names again.")) {
         return;
       }
       try {
@@ -1072,13 +967,34 @@
         });
         await refreshPublicGroup();
         renderHostScreen();
-        showToast("Draw reset. New people can join again.");
+        showToast("Draw reset. You can add or remove names again.");
       } catch (err) {
         showToast(err.message || "Could not reset draw.", true);
       }
     });
 
-    // Host Step 5: Edit event details
+    // Organizer Step 4: Share or Copy Link
+    $("host-share-btn").addEventListener("click", async () => {
+      if (!state.group) return;
+      const url = buildGroupUrl(state.group.code);
+      const text = `${state.group.title} Secret Santa is ready! Open this link and tap your own name to see who you got:`;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: state.group.title, text, url });
+          return;
+        } catch (_) {
+          // fall back to copy
+        }
+      }
+      copyText(`${text} ${url}`, "Invite message & link copied! Paste it in your group chat.");
+    });
+
+    $("host-copy-btn").addEventListener("click", () => {
+      if (!state.group) return;
+      copyText(buildGroupUrl(state.group.code), "Link copied!");
+    });
+
+    // Organizer Step 5: Update event details
     $("host-event-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!state.adminPin) return;
@@ -1111,7 +1027,8 @@
 
   function routeFromUrl() {
     const params = new URLSearchParams(window.location.search);
-    const code = params.get("code");
+    // Support both ?group= (new) and ?code= (previous links)
+    const code = params.get("group") || params.get("code");
     const token = params.get("token");
     if (code) {
       openGroup(code, { token, updateUrl: false });

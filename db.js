@@ -1,6 +1,6 @@
 // Data layer for Secret Santa
 // Automatically uses Supabase when config.js has real credentials,
-// or falls back to Local Preview Mode (localStorage) so the site works right away.
+// or falls back to Local Preview Mode (localStorage).
 
 (function () {
   const LOCAL_KEY = "secret_santa_local_store_v1";
@@ -37,7 +37,7 @@
   }
 
   // ------------------------------------------------------------------
-  // Local Preview Mode helpers (mirrors Supabase RPC responses)
+  // Local Preview Mode helpers
   // ------------------------------------------------------------------
 
   function loadLocalStore() {
@@ -125,14 +125,14 @@
   function getLocalGroupOrThrow(store, code) {
     const key = String(code || "").trim().toUpperCase();
     const group = store.groups[key];
-    if (!group) throw new Error("Group not found. Double-check the group code.");
+    if (!group) throw new Error("Group not found. Please check the link from your host.");
     return group;
   }
 
   function verifyLocalAdmin(store, code, adminPin) {
     const group = getLocalGroupOrThrow(store, code);
     if (String(adminPin || "").trim() !== group.admin_pin) {
-      throw new Error("Invalid organizer PIN.");
+      throw new Error("Invalid host passcode.");
     }
     return group;
   }
@@ -155,6 +155,8 @@
         name: p.name,
         reveal_token: p.reveal_token,
         has_wishlist: Boolean((p.wishlist || "").trim() || (p.gift_links || "").trim()),
+        has_opened: Boolean(p.opened_at),
+        opened_at: p.opened_at || null,
         created_at: p.created_at
       })),
       exclusions: group.exclusions
@@ -190,8 +192,8 @@
       }
 
       if (String(title || "").trim().length < 2) throw new Error("Please enter an event name.");
-      if (String(organizerName || "").trim().length < 2) throw new Error("Please enter the organizer name.");
-      if (String(adminPin || "").trim().length < 4) throw new Error("Organizer PIN must be at least 4 characters.");
+      if (String(organizerName || "").trim().length < 2) throw new Error("Please enter your name.");
+      if (String(adminPin || "").trim().length < 4) throw new Error("Host passcode must be at least 4 characters.");
 
       const store = loadLocalStore();
       const code = generateLocalCode(store.groups);
@@ -243,84 +245,24 @@
         participants: group.participants.map((p) => ({
           id: p.id,
           name: p.name,
-          has_wishlist: Boolean((p.wishlist || "").trim() || (p.gift_links || "").trim())
+          has_wishlist: Boolean((p.wishlist || "").trim() || (p.gift_links || "").trim()),
+          has_opened: Boolean(p.opened_at)
         }))
       };
     },
 
-    async joinGroup({ code, name, pin, wishlist, dislikes, giftLinks }) {
+    async openParticipantById({ code, participantId }) {
       if (mode === "supabase") {
-        return callRpc("join_group", {
+        return callRpc("open_participant_by_id", {
           p_code: code,
-          p_name: name,
-          p_pin: pin,
-          p_wishlist: wishlist || "",
-          p_dislikes: dislikes || "",
-          p_gift_links: giftLinks || ""
+          p_participant_id: participantId
         });
       }
 
       const store = loadLocalStore();
       const group = getLocalGroupOrThrow(store, code);
-      if (group.status !== "open") throw new Error("Names have already been drawn for this group.");
-
-      const cleanName = String(name || "").trim();
-      const cleanPin = String(pin || "").trim();
-      if (cleanName.length < 2) throw new Error("Please enter your name.");
-      if (cleanPin.length < 4) throw new Error("Your personal PIN must be at least 4 characters.");
-
-      const exists = group.participants.some(
-        (p) => p.name.toLowerCase() === cleanName.toLowerCase()
-      );
-      if (exists) throw new Error("Someone with that name has already joined this group.");
-
-      const participant = {
-        id: randomId(),
-        name: cleanName,
-        pin: cleanPin,
-        reveal_token: randomToken(),
-        wishlist: (wishlist || "").trim(),
-        dislikes: (dislikes || "").trim(),
-        gift_links: (giftLinks || "").trim(),
-        created_at: new Date().toISOString()
-      };
-      group.participants.push(participant);
-      saveLocalStore(store);
-
-      return {
-        id: participant.id,
-        name: participant.name,
-        reveal_token: participant.reveal_token,
-        wishlist: participant.wishlist,
-        dislikes: participant.dislikes,
-        gift_links: participant.gift_links
-      };
-    },
-
-    async getParticipantPortal({ code, name, pin, token }) {
-      if (mode === "supabase") {
-        return callRpc("get_participant_portal", {
-          p_code: code,
-          p_name: name || null,
-          p_pin: pin || null,
-          p_token: token || null
-        });
-      }
-
-      const store = loadLocalStore();
-      const group = getLocalGroupOrThrow(store, code);
-      let participant = null;
-
-      if (token && token.trim()) {
-        participant = group.participants.find((p) => p.reveal_token === token.trim());
-        if (!participant) throw new Error("Personal link is not valid for this group.");
-      } else {
-        const key = String(name || "").trim().toLowerCase();
-        participant = group.participants.find(
-          (p) => p.name.toLowerCase() === key && p.pin === String(pin || "").trim()
-        );
-        if (!participant) throw new Error("Name or personal PIN does not match.");
-      }
+      const participant = group.participants.find((p) => p.id === participantId);
+      if (!participant) throw new Error("Person not found in this group.");
 
       let match = null;
       if (group.status === "drawn" && group.matches[participant.id]) {
@@ -339,6 +281,7 @@
         group: {
           code: group.code,
           title: group.title,
+          organizer_name: group.organizer_name,
           budget: group.budget,
           exchange_date: group.exchange_date,
           location: group.location,
@@ -351,10 +294,46 @@
           reveal_token: participant.reveal_token,
           wishlist: participant.wishlist,
           dislikes: participant.dislikes,
-          gift_links: participant.gift_links
+          gift_links: participant.gift_links,
+          opened_at: participant.opened_at || null
         },
         match
       };
+    },
+
+    async markMatchOpened({ code, participantId }) {
+      if (mode === "supabase") {
+        return callRpc("mark_match_opened", {
+          p_code: code,
+          p_participant_id: participantId
+        });
+      }
+
+      const store = loadLocalStore();
+      const group = getLocalGroupOrThrow(store, code);
+      const participant = group.participants.find((p) => p.id === participantId);
+      if (participant && group.status === "drawn" && !participant.opened_at) {
+        participant.opened_at = new Date().toISOString();
+        saveLocalStore(store);
+      }
+      return { ok: true };
+    },
+
+    async getParticipantPortal({ code, token }) {
+      if (mode === "supabase") {
+        return callRpc("get_participant_portal", {
+          p_code: code,
+          p_name: null,
+          p_pin: null,
+          p_token: token
+        });
+      }
+
+      const store = loadLocalStore();
+      const group = getLocalGroupOrThrow(store, code);
+      const participant = group.participants.find((p) => p.reveal_token === String(token || "").trim());
+      if (!participant) throw new Error("Personal link is not valid for this group.");
+      return this.openParticipantById({ code, participantId: participant.id });
     },
 
     async updateParticipantWishlist({ code, token, wishlist, dislikes, giftLinks }) {
@@ -396,6 +375,39 @@
       return formatLocalAdminResponse(group);
     },
 
+    async adminAddParticipant({ code, adminPin, name }) {
+      if (mode === "supabase") {
+        return callRpc("admin_add_participant", {
+          p_code: code,
+          p_admin_pin: adminPin,
+          p_name: name
+        });
+      }
+
+      const store = loadLocalStore();
+      const group = verifyLocalAdmin(store, code, adminPin);
+      if (group.status !== "open") throw new Error("Start over / reset the draw before adding new names.");
+
+      const cleanName = String(name || "").trim();
+      if (cleanName.length < 2) throw new Error("Please enter a name (at least 2 letters).");
+      if (group.participants.some((p) => p.name.toLowerCase() === cleanName.toLowerCase())) {
+        throw new Error(`"${cleanName}" is already on the list.`);
+      }
+
+      group.participants.push({
+        id: randomId(),
+        name: cleanName,
+        reveal_token: randomToken(),
+        wishlist: "",
+        dislikes: "",
+        gift_links: "",
+        opened_at: null,
+        created_at: new Date().toISOString()
+      });
+      saveLocalStore(store);
+      return formatLocalAdminResponse(group);
+    },
+
     async adminUpdateEvent({ code, adminPin, title, budget, exchangeDate, location, notes }) {
       if (mode === "supabase") {
         return callRpc("admin_update_event", {
@@ -433,7 +445,7 @@
 
       const store = loadLocalStore();
       const group = verifyLocalAdmin(store, code, adminPin);
-      if (group.status !== "open") throw new Error("Reset the draw before removing participants.");
+      if (group.status !== "open") throw new Error("Reset the draw before removing names.");
 
       group.participants = group.participants.filter((p) => p.id !== participantId);
       group.exclusions = group.exclusions.filter(
@@ -456,8 +468,8 @@
 
       const store = loadLocalStore();
       const group = verifyLocalAdmin(store, code, adminPin);
-      if (group.status !== "open") throw new Error("Reset the draw before changing exclusion rules.");
-      if (giverId === excludedRecipientId) throw new Error("Select two different people for an exclusion rule.");
+      if (group.status !== "open") throw new Error("Reset the draw before changing pair rules.");
+      if (giverId === excludedRecipientId) throw new Error("Pick two different people.");
 
       const addPair = (g, r) => {
         const exists = group.exclusions.some(
@@ -485,7 +497,7 @@
 
       const store = loadLocalStore();
       const group = verifyLocalAdmin(store, code, adminPin);
-      if (group.status !== "open") throw new Error("Reset the draw before changing exclusion rules.");
+      if (group.status !== "open") throw new Error("Reset the draw before changing pair rules.");
 
       group.exclusions = group.exclusions.filter((e) => e.id !== exclusionId);
       saveLocalStore(store);
@@ -501,7 +513,7 @@
       const group = verifyLocalAdmin(store, code, adminPin);
       if (group.status === "drawn") throw new Error("Names have already been drawn.");
       if (group.participants.length < 3) {
-        throw new Error("You need at least 3 participants to draw Secret Santa names.");
+        throw new Error("Add at least 3 names before drawing.");
       }
 
       const givers = shuffle(group.participants.map((p) => p.id));
@@ -511,9 +523,7 @@
 
       const recipients = solveLocalSanta(givers, givers, excludedSet);
       if (!recipients) {
-        throw new Error(
-          "No valid match is possible with the current exclusion rules. Try removing an exclusion."
-        );
+        throw new Error("No valid match is possible with those pair rules. Try removing one rule.");
       }
 
       group.matches = {};
@@ -533,6 +543,9 @@
       const store = loadLocalStore();
       const group = verifyLocalAdmin(store, code, adminPin);
       group.matches = {};
+      group.participants.forEach((p) => {
+        p.opened_at = null;
+      });
       group.status = "open";
       saveLocalStore(store);
       return formatLocalAdminResponse(group);
