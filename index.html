@@ -3,51 +3,370 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Secret Santa</title>
-  <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background-color: #f8f9fa;
-      color: #1f2937;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 2rem;
-    }
-
-    main {
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 12px;
-      padding: 2.5rem 2rem;
-      max-width: 480px;
-      width: 100%;
-      text-align: center;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-    }
-
-    h1 {
-      font-size: 1.75rem;
-      margin-bottom: 0.75rem;
-    }
-
-    p {
-      color: #4b5563;
-      line-height: 1.5;
-    }
-  </style>
+  <title>Secret Santa Exchange</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main>
-    <h1>Secret Santa</h1>
-    <p>Site setup is live. More features coming soon.</p>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button type="button" class="brand" id="brand-home-btn">
+        <span class="brand-mark" aria-hidden="true">*</span>
+        <span>Secret Santa</span>
+      </button>
+      <div class="topbar-actions">
+        <span class="mode-pill" id="mode-pill">Preview Mode</span>
+        <button type="button" class="btn btn-secondary btn-sm hidden" id="nav-home-btn">All Groups</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="preview-banner hidden" id="preview-banner">
+    Running in Local Preview Mode (saved in this browser only). To go live for everyone, run
+    <code>supabase/schema.sql</code> in Supabase and add your URL and publishable key to <code>config.js</code>.
+  </div>
+
+  <main class="container">
+    <!-- HOME VIEW -->
+    <section id="home-view">
+      <div class="hero">
+        <span class="hero-eyebrow">Gift Exchange Organizer</span>
+        <h1>Draw Secret Santa names without spreadsheets or spoilers.</h1>
+        <p>Create a group, share your code, collect wishlists, set exclusion rules, and let everyone reveal their match privately with a personal PIN or link.</p>
+      </div>
+
+      <div class="home-grid">
+        <!-- Join Group by Code -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Join or open a group</h2>
+            <p class="card-subtitle">Have a 6-character group code from your organizer? Enter it here.</p>
+          </div>
+          <form id="home-join-form" class="form-stack">
+            <div class="field">
+              <label for="home-group-code">Group Code</label>
+              <input
+                type="text"
+                id="home-group-code"
+                class="code-input"
+                maxlength="8"
+                placeholder="e.g. X7K2M9"
+                autocomplete="off"
+                required
+              >
+            </div>
+            <button type="submit" class="btn btn-primary btn-full">Open Group</button>
+          </form>
+        </div>
+
+        <!-- Create New Group -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Create a new group</h2>
+            <p class="card-subtitle">Set up event details and get an invite code to share.</p>
+          </div>
+          <form id="create-group-form" class="form-stack">
+            <div class="field">
+              <label for="create-title">Event Name *</label>
+              <input type="text" id="create-title" placeholder="e.g. Office Holiday Exchange 2026" required>
+            </div>
+
+            <div class="form-row">
+              <div class="field">
+                <label for="create-organizer">Organizer Name *</label>
+                <input type="text" id="create-organizer" placeholder="Your name" required>
+              </div>
+              <div class="field">
+                <label for="create-admin-pin">Organizer PIN *</label>
+                <input type="password" id="create-admin-pin" minlength="4" placeholder="4+ characters" required>
+                <span class="field-hint">Used to manage rules and draw names.</span>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="field">
+                <label for="create-budget">Budget Limit</label>
+                <input type="text" id="create-budget" placeholder="e.g. $25 or ₱500">
+              </div>
+              <div class="field">
+                <label for="create-date">Exchange Date</label>
+                <input type="date" id="create-date">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="create-location">Location</label>
+              <input type="text" id="create-location" placeholder="e.g. Main Lounge or Zoom">
+            </div>
+
+            <div class="field">
+              <label for="create-notes">Event Notes</label>
+              <textarea id="create-notes" placeholder="Theme, wrapping rules, or delivery instructions..."></textarea>
+            </div>
+
+            <button type="submit" class="btn btn-accent btn-full">Create Secret Santa Group</button>
+          </form>
+        </div>
+      </div>
+
+      <div id="recent-groups-section" class="recent-groups hidden">
+        <h3>Recent groups on this device</h3>
+        <div id="recent-groups-list" class="recent-list"></div>
+      </div>
+    </section>
+
+    <!-- GROUP VIEW -->
+    <section id="group-view" class="hidden">
+      <div id="event-banner" class="event-banner"></div>
+
+      <div class="roster-strip">
+        <div class="roster-head">
+          <span>Participants</span>
+          <span id="roster-count">0 joined</span>
+        </div>
+        <div id="roster-chips" class="chip-list"></div>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="join" role="tab">Join Group</button>
+        <button type="button" class="tab-btn" data-tab="portal" role="tab">My Match &amp; Wishlist</button>
+        <button type="button" class="tab-btn" data-tab="admin" role="tab">Organizer Panel</button>
+      </nav>
+
+      <!-- TAB 1: JOIN GROUP -->
+      <div id="tab-join" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Join this gift exchange</h2>
+            <p class="card-subtitle">Pick a personal PIN so only you can view your Secret Santa match and edit your wishlist later.</p>
+          </div>
+          <div id="join-closed-notice" class="alert alert-warn hidden">
+            Names have already been drawn for this group. If you already joined, open the <strong>My Match &amp; Wishlist</strong> tab to see who you drew.
+          </div>
+          <form id="join-participant-form" class="form-stack">
+            <div class="form-row">
+              <div class="field">
+                <label for="join-name">Your Name *</label>
+                <input type="text" id="join-name" placeholder="e.g. Alex Rivera" required>
+              </div>
+              <div class="field">
+                <label for="join-pin">Personal PIN *</label>
+                <input type="password" id="join-pin" minlength="4" placeholder="At least 4 characters" required>
+                <span class="field-hint">Remember this to unlock your match later.</span>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="join-wishlist">Gift Wishlist &amp; Interests</label>
+              <textarea id="join-wishlist" placeholder="Favorite snacks, hobbies, shirt size, books, gift cards..."></textarea>
+            </div>
+
+            <div class="field">
+              <label for="join-dislikes">Allergies or Things to Avoid</label>
+              <input type="text" id="join-dislikes" placeholder="e.g. Peanuts, scented candles, wool">
+            </div>
+
+            <div class="field">
+              <label for="join-links">Gift Links (one URL per line)</label>
+              <textarea id="join-links" placeholder="https://example.com/item-1"></textarea>
+            </div>
+
+            <button type="submit" class="btn btn-primary">Join Group</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- TAB 2: PARTICIPANT PORTAL (MATCH & WISHLIST) -->
+      <div id="tab-portal" class="tab-panel hidden">
+        <!-- Login Card -->
+        <div id="portal-login-card" class="card">
+          <div class="card-header">
+            <h2 class="card-title">View your match &amp; wishlist</h2>
+            <p class="card-subtitle">Enter your name and personal PIN (or open your saved personal link).</p>
+          </div>
+          <form id="portal-login-form" class="form-stack">
+            <div class="form-row">
+              <div class="field">
+                <label for="portal-name">Your Name</label>
+                <input type="text" id="portal-name" list="participant-names-list" placeholder="Select or type your name" required>
+                <datalist id="participant-names-list"></datalist>
+              </div>
+              <div class="field">
+                <label for="portal-pin">Personal PIN</label>
+                <input type="password" id="portal-pin" placeholder="Your personal PIN" required>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary">Unlock My Portal</button>
+          </form>
+        </div>
+
+        <!-- Unlocked Portal -->
+        <div id="portal-content" class="hidden">
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.25rem;">
+              <div>
+                <h2 class="card-title" id="portal-welcome-name">Hello!</h2>
+                <p class="card-subtitle">Your private Secret Santa dashboard</p>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="portal-logout-btn">Switch Person</button>
+            </div>
+
+            <div class="share-box">
+              <h4>Your personal bookmark link</h4>
+              <p>Save this private link to jump straight back to your match without typing your PIN. Do not share it with others.</p>
+              <div class="copy-row">
+                <input type="text" id="portal-personal-link" readonly>
+                <button type="button" class="btn btn-primary btn-sm" id="copy-personal-link-btn">Copy Link</button>
+              </div>
+            </div>
+
+            <div id="portal-match-area"></div>
+
+            <hr class="divider">
+
+            <div class="card-header">
+              <h3 class="card-title">Your Wishlist</h3>
+              <p class="card-subtitle">You can update your gift ideas anytime — your Secret Santa will see the latest version.</p>
+            </div>
+            <form id="update-wishlist-form" class="form-stack">
+              <div class="field">
+                <label for="edit-wishlist">Gift Wishlist &amp; Interests</label>
+                <textarea id="edit-wishlist" placeholder="Things you would love to receive..."></textarea>
+              </div>
+              <div class="field">
+                <label for="edit-dislikes">Allergies or Things to Avoid</label>
+                <input type="text" id="edit-dislikes" placeholder="Anything your Santa should avoid">
+              </div>
+              <div class="field">
+                <label for="edit-links">Gift Links (one URL per line)</label>
+                <textarea id="edit-links" placeholder="https://example.com/item-1"></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary">Save Wishlist</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: ORGANIZER PANEL -->
+      <div id="tab-admin" class="tab-panel hidden">
+        <!-- Admin Unlock -->
+        <div id="admin-login-card" class="card">
+          <div class="card-header">
+            <h2 class="card-title">Organizer Panel</h2>
+            <p class="card-subtitle">Enter the organizer PIN to edit event details, set exclusion rules, and draw names.</p>
+          </div>
+          <form id="admin-login-form" class="form-stack">
+            <div class="field">
+              <label for="admin-pin-input">Organizer PIN</label>
+              <input type="password" id="admin-pin-input" placeholder="Enter organizer PIN" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Unlock Organizer Panel</button>
+          </form>
+        </div>
+
+        <!-- Unlocked Admin Dashboard -->
+        <div id="admin-content" class="hidden">
+          <!-- Draw Control Card -->
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
+              <div>
+                <h2 class="card-title">Draw Names</h2>
+                <p class="card-subtitle">Randomly assign each participant a Secret Santa match while honoring all exclusion rules.</p>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="admin-lock-btn">Lock Panel</button>
+            </div>
+
+            <div id="admin-draw-status" class="alert alert-info"></div>
+
+            <div style="display:flex; flex-wrap:wrap; gap:0.75rem;">
+              <button type="button" class="btn btn-accent" id="admin-draw-btn">Draw Secret Santa Names</button>
+              <button type="button" class="btn btn-danger-ghost hidden" id="admin-reset-btn">Reset Draw</button>
+            </div>
+          </div>
+
+          <!-- Exclusion Rules Card -->
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Exclusion Rules</h3>
+              <p class="card-subtitle">Prevent specific people (like partners or siblings) from drawing each other.</p>
+            </div>
+
+            <form id="admin-exclusion-form" class="form-stack" style="margin-bottom:1.15rem;">
+              <div class="form-row">
+                <div class="field">
+                  <label for="excl-giver">This person</label>
+                  <select id="excl-giver"></select>
+                </div>
+                <div class="field">
+                  <label for="excl-recipient">Cannot draw</label>
+                  <select id="excl-recipient"></select>
+                </div>
+              </div>
+              <label class="checkbox-row">
+                <input type="checkbox" id="excl-bidirectional" checked>
+                <span>Both ways (neither can draw the other)</span>
+              </label>
+              <div>
+                <button type="submit" class="btn btn-secondary" id="admin-add-excl-btn">Add Exclusion Rule</button>
+              </div>
+            </form>
+
+            <div id="admin-exclusions-list" class="list-stack"></div>
+          </div>
+
+          <!-- Manage Participants Card -->
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Participants</h3>
+              <p class="card-subtitle">Copy a participant's private reveal link if they lose their PIN, or remove someone before drawing.</p>
+            </div>
+            <div id="admin-participants-list" class="list-stack"></div>
+          </div>
+
+          <!-- Edit Event Details Card -->
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Edit Event Details</h3>
+              <p class="card-subtitle">Update the budget, exchange date, location, or notes anytime.</p>
+            </div>
+            <form id="admin-event-form" class="form-stack">
+              <div class="field">
+                <label for="admin-edit-title">Event Name *</label>
+                <input type="text" id="admin-edit-title" required>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label for="admin-edit-budget">Budget Limit</label>
+                  <input type="text" id="admin-edit-budget" placeholder="e.g. $25">
+                </div>
+                <div class="field">
+                  <label for="admin-edit-date">Exchange Date</label>
+                  <input type="date" id="admin-edit-date">
+                </div>
+              </div>
+              <div class="field">
+                <label for="admin-edit-location">Location</label>
+                <input type="text" id="admin-edit-location" placeholder="Location">
+              </div>
+              <div class="field">
+                <label for="admin-edit-notes">Event Notes</label>
+                <textarea id="admin-edit-notes"></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary">Save Event Details</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="db.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
