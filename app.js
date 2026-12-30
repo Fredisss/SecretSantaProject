@@ -1,18 +1,20 @@
 (function () {
   const DB = window.SecretSantaDB;
   const RECENT_KEY = "secret_santa_recent_groups_v1";
+  const SAVED_PROFILES_KEY = "secret_santa_saved_profiles_v1";
+
+  const SCREENS = ["home", "create", "group", "join", "signin", "me", "host"];
 
   const state = {
     code: null,
     group: null,
-    activeTab: "join",
+    selectedSignInName: null,
     portalData: null,
     matchRevealed: false,
     adminPin: null,
     adminData: null
   };
 
-  // DOM helpers
   const $ = (id) => document.getElementById(id);
 
   function escapeHtml(str) {
@@ -25,7 +27,7 @@
   }
 
   function formatDate(dateStr) {
-    if (!dateStr) return "TBD";
+    if (!dateStr) return "Not set yet";
     const parts = String(dateStr).split("-");
     if (parts.length !== 3) return dateStr;
     const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
@@ -58,10 +60,10 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.classList.remove("show");
-    }, 3400);
+    }, 3600);
   }
 
-  async function copyText(text, successMsg = "Copied to clipboard.") {
+  async function copyText(text, successMsg = "Copied!") {
     try {
       await navigator.clipboard.writeText(text);
       showToast(successMsg);
@@ -91,13 +93,13 @@
             return { href: parsed.toString(), label: line };
           }
         } catch (_) {
-          // treat as plain text
+          // fall back to plain text
         }
         return { href: null, label: line };
       });
   }
 
-  // Recent groups storage
+  // Device memory: recent groups & remembered participant per group
   function getRecentGroups() {
     try {
       const raw = localStorage.getItem(RECENT_KEY);
@@ -110,32 +112,48 @@
   function rememberGroup(code, title) {
     const list = getRecentGroups().filter((item) => item.code !== code);
     list.unshift({ code, title });
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6)));
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 5)));
     renderRecentGroups();
   }
 
-  function renderRecentGroups() {
-    const list = getRecentGroups();
-    const section = $("recent-groups-section");
-    const container = $("recent-groups-list");
-    if (!list.length) {
-      section.classList.add("hidden");
-      return;
+  function getSavedProfiles() {
+    try {
+      const raw = localStorage.getItem(SAVED_PROFILES_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      return {};
     }
-    section.classList.remove("hidden");
-    container.innerHTML = list
-      .map(
-        (g) => `
-          <button type="button" class="recent-card" data-open-code="${escapeHtml(g.code)}">
-            <div class="recent-card-title">${escapeHtml(g.title)}</div>
-            <div class="recent-card-code">Code: ${escapeHtml(g.code)}</div>
-          </button>
-        `
-      )
-      .join("");
   }
 
-  // Navigation & Views
+  function getSavedProfile(code) {
+    if (!code) return null;
+    return getSavedProfiles()[code] || null;
+  }
+
+  function saveProfile(code, name, token) {
+    if (!code || !token) return;
+    const all = getSavedProfiles();
+    all[code] = { name, token };
+    localStorage.setItem(SAVED_PROFILES_KEY, JSON.stringify(all));
+  }
+
+  function clearSavedProfile(code) {
+    if (!code) return;
+    const all = getSavedProfiles();
+    delete all[code];
+    localStorage.setItem(SAVED_PROFILES_KEY, JSON.stringify(all));
+  }
+
+  // Screen switching
+  function showScreen(name) {
+    SCREENS.forEach((s) => {
+      const el = $("screen-" + s);
+      if (el) el.classList.toggle("hidden", s !== name);
+    });
+    $("nav-home-btn").classList.toggle("hidden", name === "home");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function setUrlParams(params, replace = false) {
     const url = new URL(window.location.href);
     url.search = "";
@@ -149,32 +167,49 @@
     }
   }
 
-  function showHomeView(updateUrl = true) {
+  function goHome(updateUrl = true) {
     state.code = null;
     state.group = null;
+    state.selectedSignInName = null;
     state.portalData = null;
     state.matchRevealed = false;
     state.adminPin = null;
     state.adminData = null;
 
-    $("home-view").classList.remove("hidden");
-    $("group-view").classList.add("hidden");
-    $("nav-home-btn").classList.add("hidden");
-
     if (updateUrl) setUrlParams({});
     renderRecentGroups();
+    showScreen("home");
   }
 
-  function setActiveTab(tabName) {
-    state.activeTab = tabName;
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === tabName);
-    });
-    document.querySelectorAll(".tab-panel").forEach((panel) => {
-      panel.classList.toggle("hidden", panel.id !== "tab-" + tabName);
-    });
+  function renderRecentGroups() {
+    const list = getRecentGroups();
+    const section = $("recent-groups-section");
+    const container = $("recent-groups-list");
+    if (!list.length) {
+      section.classList.add("hidden");
+      return;
+    }
+    section.classList.remove("hidden");
+    container.innerHTML = list
+      .map((g) => {
+        const saved = getSavedProfile(g.code);
+        const sub = saved
+          ? `Code: ${g.code} · Signed in as ${saved.name}`
+          : `Code: ${g.code}`;
+        return `
+          <button type="button" class="recent-card" data-open-code="${escapeHtml(g.code)}">
+            <div>
+              <div class="recent-card-title">${escapeHtml(g.title)}</div>
+              <div class="recent-card-sub">${escapeHtml(sub)}</div>
+            </div>
+            <span class="recent-arrow" aria-hidden="true">&rarr;</span>
+          </button>
+        `;
+      })
+      .join("");
   }
 
+  // Open a group by code
   async function openGroup(code, options = {}) {
     const cleanCode = String(code || "").trim().toUpperCase();
     if (!cleanCode) return;
@@ -185,6 +220,7 @@
       state.group = groupData;
 
       if (!options.keepSession) {
+        state.selectedSignInName = null;
         state.portalData = null;
         state.matchRevealed = false;
         state.adminPin = null;
@@ -193,145 +229,270 @@
 
       rememberGroup(groupData.code, groupData.title);
 
-      $("home-view").classList.add("hidden");
-      $("group-view").classList.remove("hidden");
-      $("nav-home-btn").classList.remove("hidden");
-
-      renderGroupHeader();
-      renderRoster();
-      renderJoinTab();
-      renderPortalTab();
-      renderAdminTab();
-
       if (options.updateUrl !== false) {
         const urlParams = { code: groupData.code };
         if (options.token) urlParams.token = options.token;
         setUrlParams(urlParams, Boolean(options.replaceUrl));
       }
 
+      renderGroupLobby();
+
       if (options.token) {
-        setActiveTab("portal");
-        await unlockPortalByToken(options.token);
-      } else if (options.tab) {
-        setActiveTab(options.tab);
-      } else {
-        setActiveTab(groupData.status === "drawn" ? "portal" : "join");
+        await openParticipantByToken(options.token);
+        return;
       }
 
-      if (options.adminPin) {
-        await unlockAdmin(options.adminPin);
+      if (options.openHost) {
+        renderHostScreen();
+        showScreen("host");
+        if (options.adminPin) {
+          await unlockHost(options.adminPin);
+        }
+        return;
       }
+
+      showScreen("group");
     } catch (err) {
-      showToast(err.message || "Could not open group.", true);
-      if (!state.group) showHomeView(false);
+      showToast(err.message || "Could not find that group code.", true);
+      if (!state.group) goHome(false);
     }
   }
 
-  // Rendering: Group Header & Roster
-  function renderGroupHeader() {
+  async function refreshPublicGroup() {
+    if (!state.code) return;
+    state.group = await DB.getGroupPublic(state.code);
+    rememberGroup(state.group.code, state.group.title);
+    renderGroupLobby();
+  }
+
+  // =========================================================
+  // RENDER: GROUP LOBBY
+  // =========================================================
+  function renderGroupLobby() {
     const g = state.group;
     if (!g) return;
 
-    const statusLabel = g.status === "drawn" ? "Names Drawn" : "Accepting Participants";
-    const statusClass = g.status === "drawn" ? "drawn" : "open";
+    const isDrawn = g.status === "drawn";
+    const statusText = isDrawn
+      ? "Names are drawn — time to see who you got!"
+      : "Open for people to join";
 
     $("event-banner").innerHTML = `
-      <div class="event-top">
-        <div>
-          <span class="status-pill ${statusClass}">${statusLabel}</span>
-          <h1 class="event-title">${escapeHtml(g.title)}</h1>
-          <div class="event-organizer">Organized by ${escapeHtml(g.organizer_name)}</div>
-        </div>
-        <div class="code-badge-box">
-          <span class="code-value">${escapeHtml(g.code)}</span>
-          <button type="button" class="btn btn-secondary btn-sm" id="copy-invite-btn">Copy Invite Link</button>
-        </div>
-      </div>
+      <span class="status-pill ${isDrawn ? "drawn" : "open"}">${statusText}</span>
+      <h1 class="event-title">${escapeHtml(g.title)}</h1>
+      <div class="event-organizer">Hosted by ${escapeHtml(g.organizer_name)} · Group Code: <strong>${escapeHtml(g.code)}</strong></div>
 
       <div class="event-meta">
         <div class="meta-item">
-          <div class="meta-label">Budget Limit</div>
-          <div class="meta-value">${escapeHtml(g.budget || "Not set")}</div>
+          <div class="meta-label">Budget</div>
+          <div class="meta-value">${escapeHtml(g.budget || "No limit set")}</div>
         </div>
         <div class="meta-item">
-          <div class="meta-label">Exchange Date</div>
+          <div class="meta-label">Gift Day</div>
           <div class="meta-value">${escapeHtml(formatDate(g.exchange_date))}</div>
         </div>
         <div class="meta-item">
-          <div class="meta-label">Location</div>
-          <div class="meta-value">${escapeHtml(g.location || "TBD")}</div>
+          <div class="meta-label">Place</div>
+          <div class="meta-value">${escapeHtml(g.location || "To be decided")}</div>
         </div>
       </div>
 
       ${g.notes ? `<div class="event-notes">${escapeHtml(g.notes)}</div>` : ""}
     `;
 
-    $("copy-invite-btn").addEventListener("click", () => {
-      copyText(buildGroupUrl(g.code), "Invite link copied!");
-    });
-  }
-
-  function renderRoster() {
-    const participants = (state.group && state.group.participants) || [];
+    // Roster chips
+    const participants = g.participants || [];
     $("roster-count").textContent =
-      participants.length === 1 ? "1 joined" : `${participants.length} joined`;
+      participants.length === 1 ? "1 person" : `${participants.length} people`;
 
     const chipsEl = $("roster-chips");
-    const dataList = $("participant-names-list");
-
     if (!participants.length) {
-      chipsEl.innerHTML = `<span class="empty-state">No participants yet. Be the first to join below.</span>`;
-      dataList.innerHTML = "";
-      return;
+      chipsEl.innerHTML = `<span class="empty-state">Nobody has joined yet. Be the first!</span>`;
+    } else {
+      chipsEl.innerHTML = participants
+        .map((p) => `<span class="chip">${escapeHtml(p.name)}</span>`)
+        .join("");
     }
 
-    chipsEl.innerHTML = participants
-      .map(
-        (p) => `
-          <span class="chip" title="${p.has_wishlist ? "Wishlist added" : "No wishlist yet"}">
-            ${p.has_wishlist ? '<span class="chip-dot" aria-hidden="true"></span>' : ""}
-            ${escapeHtml(p.name)}
-          </span>
-        `
-      )
-      .join("");
+    // Guided Action Card (adapts cleanly to user's situation)
+    const saved = getSavedProfile(g.code);
+    const savedStillInGroup =
+      saved && participants.some((p) => p.name.toLowerCase() === saved.name.toLowerCase());
+    if (saved && !savedStillInGroup) {
+      clearSavedProfile(g.code);
+    }
 
-    dataList.innerHTML = participants
-      .map((p) => `<option value="${escapeHtml(p.name)}"></option>`)
-      .join("");
+    const actionCard = $("group-action-card");
+
+    if (savedStillInGroup) {
+      actionCard.innerHTML = `
+        <h2 class="card-title">Welcome back, ${escapeHtml(saved.name)}!</h2>
+        <p class="card-subtitle" style="margin-bottom:1.15rem;">
+          ${isDrawn
+            ? "Names have been drawn. Tap below to see who you got!"
+            : "Tap below to check status or update your gift ideas."}
+        </p>
+        <div class="button-stack">
+          <button type="button" class="btn ${isDrawn ? "btn-accent" : "btn-primary"} btn-lg btn-full" id="lobby-continue-saved-btn">
+            ${isDrawn ? `See Who ${escapeHtml(saved.name)} Got` : `Continue as ${escapeHtml(saved.name)}`}
+          </button>
+          <div class="button-row">
+            ${!isDrawn ? `<button type="button" class="btn btn-secondary" id="lobby-join-btn">Add Another Person</button>` : ""}
+            <button type="button" class="btn btn-secondary" id="lobby-signin-btn">Sign In as Someone Else</button>
+          </div>
+        </div>
+      `;
+
+      $("lobby-continue-saved-btn").addEventListener("click", () => {
+        openParticipantByToken(saved.token);
+      });
+    } else if (!isDrawn) {
+      actionCard.innerHTML = `
+        <h2 class="card-title">What would you like to do?</h2>
+        <p class="card-subtitle" style="margin-bottom:1.15rem;">
+          First time here? Tap the green button to add your name.
+        </p>
+        <div class="button-stack">
+          <button type="button" class="btn btn-primary btn-lg btn-full" id="lobby-join-btn">
+            I'm New — Join This Group
+          </button>
+          ${
+            participants.length > 0
+              ? `<button type="button" class="btn btn-secondary btn-lg btn-full" id="lobby-signin-btn">
+                  I Already Joined — Update My Gift Ideas
+                </button>`
+              : ""
+          }
+        </div>
+      `;
+    } else {
+      actionCard.innerHTML = `
+        <h2 class="card-title">Names are ready!</h2>
+        <p class="card-subtitle" style="margin-bottom:1.15rem;">
+          Tap below, pick your name, and enter your secret code to see who you are buying a gift for.
+        </p>
+        <button type="button" class="btn btn-accent btn-lg btn-full" id="lobby-signin-btn">
+          See Who I Got
+        </button>
+      `;
+    }
+
+    const joinBtn = $("lobby-join-btn");
+    if (joinBtn) {
+      joinBtn.addEventListener("click", () => openJoinScreen());
+    }
+
+    const signInBtn = $("lobby-signin-btn");
+    if (signInBtn) {
+      signInBtn.addEventListener("click", () => openSignInScreen());
+    }
   }
 
-  function renderJoinTab() {
-    const isClosed = state.group && state.group.status === "drawn";
-    $("join-closed-notice").classList.toggle("hidden", !isClosed);
-    $("join-participant-form").classList.toggle("hidden", isClosed);
+  // =========================================================
+  // SCREEN: JOIN GROUP
+  // =========================================================
+  function openJoinScreen(prefillName = "") {
+    if (!state.group) return;
+    if (state.group.status === "drawn") {
+      showToast("Names have already been drawn for this group.", true);
+      return;
+    }
+    $("join-group-title").textContent = state.group.title;
+    $("join-participant-form").reset();
+    if (prefillName) {
+      $("join-name").value = prefillName;
+    }
+    showScreen("join");
   }
 
-  // Rendering: Participant Portal
-  function renderPortalTab() {
+  // =========================================================
+  // SCREEN: SIGN IN (TAP YOUR NAME)
+  // =========================================================
+  function openSignInScreen() {
+    if (!state.group) return;
+    const participants = state.group.participants || [];
+    state.selectedSignInName = null;
+
+    const grid = $("signin-name-grid");
+    const form = $("signin-pin-form");
+    $("signin-host-name").textContent = state.group.organizer_name || "the host";
+    form.classList.add("hidden");
+    $("signin-pin-input").value = "";
+
+    if (!participants.length) {
+      grid.innerHTML = `<p class="empty-state">Nobody has joined this group yet.</p>`;
+    } else {
+      grid.innerHTML = participants
+        .map(
+          (p) => `
+            <button type="button" class="name-pick-btn" data-pick-name="${escapeHtml(p.name)}">
+              ${escapeHtml(p.name)}
+            </button>
+          `
+        )
+        .join("");
+    }
+
+    showScreen("signin");
+  }
+
+  // =========================================================
+  // SCREEN: MY SECRET SANTA (MATCH & WISHLIST)
+  // =========================================================
+  async function openParticipantByToken(token) {
+    try {
+      const data = await DB.getParticipantPortal({ code: state.code, token });
+      state.portalData = data;
+      state.matchRevealed = false;
+      saveProfile(state.code, data.participant.name, data.participant.reveal_token);
+      renderMyScreen();
+      showScreen("me");
+    } catch (err) {
+      clearSavedProfile(state.code);
+      showToast(err.message || "Could not open your profile. Please sign in with your name and secret code.", true);
+      renderGroupLobby();
+      showScreen("group");
+    }
+  }
+
+  function renderMyScreen() {
     const data = state.portalData;
-    $("portal-login-card").classList.toggle("hidden", Boolean(data));
-    $("portal-content").classList.toggle("hidden", !data);
-
     if (!data) return;
 
     const p = data.participant;
     const g = data.group;
     const m = data.match;
+    const isDrawn = g.status === "drawn";
+    const hostName = (state.group && state.group.organizer_name) || "the host";
 
-    $("portal-welcome-name").textContent = `Hi, ${p.name}`;
-    $("portal-personal-link").value = buildGroupUrl(g.code, { token: p.reveal_token });
+    $("me-greeting").textContent = `Hi, ${p.name}!`;
+    $("me-switch-name").textContent = p.name;
+    $("me-group-subtitle").textContent = g.title;
 
+    $("me-personal-link").value = buildGroupUrl(g.code, { token: p.reveal_token });
     $("edit-wishlist").value = p.wishlist || "";
     $("edit-dislikes").value = p.dislikes || "";
     $("edit-links").value = p.gift_links || "";
+    $("edit-links-details").open = Boolean(p.gift_links && p.gift_links.trim());
 
-    const matchArea = $("portal-match-area");
+    // 3-step visual progress
+    $("me-progress").innerHTML = `
+      <div class="prog-step done">1. You Joined ✓</div>
+      <div class="prog-step ${isDrawn ? "done" : "active"}">2. Names Drawn ${isDrawn ? "✓" : "..."}</div>
+      <div class="prog-step ${isDrawn ? (state.matchRevealed ? "done" : "active") : ""}">3. See Match ${state.matchRevealed ? "✓" : ""}</div>
+    `;
 
-    if (g.status !== "drawn") {
+    const matchArea = $("me-match-area");
+
+    if (!isDrawn) {
       matchArea.innerHTML = `
-        <div class="alert alert-info">
-          Names have not been drawn yet. Once the organizer draws names, your Secret Santa match will appear right here.
+        <div class="reveal-box">
+          <div class="reveal-gift-icon" aria-hidden="true">⏳</div>
+          <h2 class="card-title">You are in the draw!</h2>
+          <p class="reveal-secret-note" style="margin-bottom:0;">
+            Waiting for <strong>${escapeHtml(hostName)}</strong> to draw names once everyone joins.
+            Come back to this page later to see who you got.
+          </p>
         </div>
       `;
       return;
@@ -340,7 +501,7 @@
     if (!m) {
       matchArea.innerHTML = `
         <div class="alert alert-warn">
-          No match was found for your profile. Check with your organizer.
+          We could not find your match yet. Please check with ${escapeHtml(hostName)}.
         </div>
       `;
       return;
@@ -349,14 +510,17 @@
     if (!state.matchRevealed) {
       matchArea.innerHTML = `
         <div class="reveal-box">
-          <p class="card-subtitle" style="margin-bottom:0.5rem;">Names have been drawn</p>
-          <h3 class="card-title" style="margin-bottom:1.1rem;">Ready to see who you are buying a gift for?</h3>
-          <button type="button" class="btn btn-accent" id="reveal-match-btn">Reveal My Secret Santa Match</button>
+          <div class="reveal-gift-icon" aria-hidden="true">🎁</div>
+          <h2 class="card-title">Your Secret Santa match is ready!</h2>
+          <p class="reveal-secret-note">Make sure nobody is looking at your screen, then tap the button below.</p>
+          <button type="button" class="btn btn-accent btn-lg btn-full" id="reveal-match-btn">
+            Tap to See Who I Got
+          </button>
         </div>
       `;
       $("reveal-match-btn").addEventListener("click", () => {
         state.matchRevealed = true;
-        renderPortalTab();
+        renderMyScreen();
       });
       return;
     }
@@ -370,57 +534,79 @@
               : `<span>${escapeHtml(item.label)}</span>`
           )
           .join("")}</div>`
-      : `<p class="empty-state" style="padding:0;">No gift links added yet.</p>`;
+      : null;
+
+    const reminderBits = [];
+    if (g.budget) reminderBits.push(`<span><strong>Budget:</strong> ${escapeHtml(g.budget)}</span>`);
+    if (g.exchange_date) reminderBits.push(`<span><strong>Gift Day:</strong> ${escapeHtml(formatDate(g.exchange_date))}</span>`);
+    if (g.location) reminderBits.push(`<span><strong>Place:</strong> ${escapeHtml(g.location)}</span>`);
 
     matchArea.innerHTML = `
       <div class="reveal-box revealed">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.75rem; flex-wrap:wrap;">
           <div>
-            <p class="card-subtitle">You are the Secret Santa for</p>
+            <p class="card-subtitle">Shhh! You are buying a gift for:</p>
             <div class="reveal-recipient">${escapeHtml(m.name)}</div>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="hide-match-btn">Hide Match</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="hide-match-btn">Hide Name</button>
         </div>
+
+        ${
+          reminderBits.length
+            ? `<div class="match-event-reminder">${reminderBits.join("")}</div>`
+            : ""
+        }
 
         <div class="wishlist-grid">
           <div class="wishlist-block">
-            <h4>Gift Wishlist &amp; Interests</h4>
-            <p>${m.wishlist ? escapeHtml(m.wishlist) : "No wishlist notes added yet."}</p>
+            <h4>What ${escapeHtml(m.name)} would like</h4>
+            <p>${m.wishlist ? escapeHtml(m.wishlist) : "They have not written gift ideas yet. Check back soon!"}</p>
           </div>
-          <div class="wishlist-block">
-            <h4>Allergies or Things to Avoid</h4>
-            <p>${m.dislikes ? escapeHtml(m.dislikes) : "Nothing listed."}</p>
-          </div>
-          <div class="wishlist-block">
-            <h4>Gift Links</h4>
-            ${linksHtml}
-          </div>
+          ${
+            m.dislikes
+              ? `<div class="wishlist-block">
+                  <h4>Allergies or things to avoid</h4>
+                  <p>${escapeHtml(m.dislikes)}</p>
+                </div>`
+              : ""
+          }
+          ${
+            linksHtml
+              ? `<div class="wishlist-block">
+                  <h4>Gift links</h4>
+                  ${linksHtml}
+                </div>`
+              : ""
+          }
         </div>
       </div>
     `;
 
     $("hide-match-btn").addEventListener("click", () => {
       state.matchRevealed = false;
-      renderPortalTab();
+      renderMyScreen();
     });
   }
 
-  async function unlockPortalByToken(token) {
+  // =========================================================
+  // SCREEN: HOST CONTROLS
+  // =========================================================
+  async function unlockHost(pin) {
     try {
-      const data = await DB.getParticipantPortal({ code: state.code, token });
-      state.portalData = data;
-      state.matchRevealed = false;
-      renderPortalTab();
+      const data = await DB.adminGetGroup({ code: state.code, adminPin: pin });
+      state.adminPin = pin;
+      state.adminData = data;
+      renderHostScreen();
     } catch (err) {
-      showToast(err.message || "Could not open personal link.", true);
+      showToast(err.message || "Wrong host passcode. Please try again.", true);
     }
   }
 
-  // Rendering: Organizer Panel
-  function renderAdminTab() {
+  function renderHostScreen() {
     const data = state.adminData;
-    $("admin-login-card").classList.toggle("hidden", Boolean(data));
-    $("admin-content").classList.toggle("hidden", !data);
+    $("host-login-card").classList.toggle("hidden", Boolean(data));
+    $("host-content").classList.toggle("hidden", !data);
+    $("host-lock-btn").classList.toggle("hidden", !data);
 
     if (!data) return;
 
@@ -429,66 +615,84 @@
     const exclusions = data.exclusions || [];
     const isDrawn = g.status === "drawn";
 
-    // Draw status & controls
-    const statusBox = $("admin-draw-status");
-    const drawBtn = $("admin-draw-btn");
-    const resetBtn = $("admin-reset-btn");
+    // Step 1: Invite code & host join reminder
+    $("host-group-code").textContent = g.code;
+    const hostJoined = participants.some(
+      (p) => p.name.toLowerCase() === String(g.organizer_name || "").trim().toLowerCase()
+    );
+    $("host-join-reminder").classList.toggle("hidden", isDrawn || hostJoined);
 
-    if (isDrawn) {
-      statusBox.className = "alert alert-info";
-      statusBox.textContent = `Names are drawn for ${participants.length} participants. Everyone can now view their match in the My Match & Wishlist tab.`;
-      drawBtn.classList.add("hidden");
-      resetBtn.classList.remove("hidden");
-    } else if (participants.length < 3) {
-      statusBox.className = "alert alert-warn";
-      statusBox.textContent = `${participants.length} of 3 minimum participants have joined. Share the invite link so more people can join before drawing.`;
-      drawBtn.classList.remove("hidden");
-      drawBtn.disabled = true;
-      resetBtn.classList.add("hidden");
+    // Step 2: Participants
+    $("host-people-count").textContent = String(participants.length);
+    const partListEl = $("host-participants-list");
+    if (!participants.length) {
+      partListEl.innerHTML = `<div class="empty-state">Nobody has joined yet. Share the invite link above!</div>`;
     } else {
-      statusBox.className = "alert alert-info";
-      statusBox.textContent = `${participants.length} participants are ready. Add any exclusion rules below, then click Draw Secret Santa Names.`;
-      drawBtn.classList.remove("hidden");
-      drawBtn.disabled = false;
-      resetBtn.classList.add("hidden");
+      partListEl.innerHTML = participants
+        .map(
+          (p) => `
+            <div class="list-item">
+              <div class="list-item-info">
+                <span class="list-item-name">${escapeHtml(p.name)}</span>
+                <span class="list-item-sub">${p.has_wishlist ? "Added gift ideas" : "No gift ideas yet"}</span>
+              </div>
+              <div class="list-item-actions">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  data-copy-token="${escapeHtml(p.reveal_token)}"
+                  data-copy-name="${escapeHtml(p.name)}"
+                >Copy 1-Tap Link</button>
+                ${
+                  !isDrawn
+                    ? `<button
+                        type="button"
+                        class="btn btn-danger-ghost"
+                        data-remove-participant="${escapeHtml(p.id)}"
+                        data-remove-name="${escapeHtml(p.name)}"
+                      >Remove</button>`
+                    : ""
+                }
+              </div>
+            </div>
+          `
+        )
+        .join("");
     }
 
-    // Exclusion dropdowns
+    // Step 3: Keep pairs apart
     const giverSelect = $("excl-giver");
     const recipientSelect = $("excl-recipient");
-    const addExclBtn = $("admin-add-excl-btn");
+    const addExclBtn = $("host-add-excl-btn");
 
     if (participants.length < 2) {
-      const emptyOpt = `<option value="">Need at least 2 participants</option>`;
+      const emptyOpt = `<option value="">Need at least 2 people first</option>`;
       giverSelect.innerHTML = emptyOpt;
       recipientSelect.innerHTML = emptyOpt;
       addExclBtn.disabled = true;
     } else {
-      const optionsHtml = participants
+      const opts = participants
         .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
         .join("");
-      giverSelect.innerHTML = optionsHtml;
-      recipientSelect.innerHTML = optionsHtml;
-      if (participants.length >= 2) {
-        recipientSelect.selectedIndex = 1;
-      }
+      giverSelect.innerHTML = opts;
+      recipientSelect.innerHTML = opts;
+      recipientSelect.selectedIndex = 1;
       addExclBtn.disabled = isDrawn;
     }
     giverSelect.disabled = isDrawn || participants.length < 2;
     recipientSelect.disabled = isDrawn || participants.length < 2;
     $("excl-bidirectional").disabled = isDrawn || participants.length < 2;
 
-    // Exclusions list
-    const exclListEl = $("admin-exclusions-list");
+    const exclListEl = $("host-exclusions-list");
     if (!exclusions.length) {
-      exclListEl.innerHTML = `<div class="empty-state">No exclusion rules set. Anyone can draw anyone else.</div>`;
+      exclListEl.innerHTML = `<div class="empty-state">No pair rules added. Anyone can draw anyone else.</div>`;
     } else {
       exclListEl.innerHTML = exclusions
         .map(
           (e) => `
             <div class="list-item">
               <div class="list-item-info">
-                <span class="list-item-name">${escapeHtml(e.giver_name)} cannot draw ${escapeHtml(e.excluded_recipient_name)}</span>
+                <span class="list-item-name">${escapeHtml(e.giver_name)} will not draw ${escapeHtml(e.excluded_recipient_name)}</span>
               </div>
               <div class="list-item-actions">
                 <button
@@ -504,72 +708,70 @@
         .join("");
     }
 
-    // Participants list
-    const partListEl = $("admin-participants-list");
-    if (!participants.length) {
-      partListEl.innerHTML = `<div class="empty-state">No participants have joined yet.</div>`;
+    // Step 4: Draw Names
+    const statusBox = $("host-draw-status");
+    const drawBtn = $("host-draw-btn");
+    const resetBtn = $("host-reset-btn");
+
+    if (isDrawn) {
+      statusBox.className = "alert alert-info";
+      statusBox.textContent = `All done! Names were drawn for ${participants.length} people. Tell everyone to open the group link to see who they got.`;
+      drawBtn.classList.add("hidden");
+      resetBtn.classList.remove("hidden");
+    } else if (participants.length < 3) {
+      const needed = 3 - participants.length;
+      statusBox.className = "alert alert-warn";
+      statusBox.textContent = `You have ${participants.length} ${participants.length === 1 ? "person" : "people"}. You need ${needed} more before you can draw names (minimum 3).`;
+      drawBtn.classList.remove("hidden");
+      drawBtn.disabled = true;
+      resetBtn.classList.add("hidden");
     } else {
-      partListEl.innerHTML = participants
-        .map(
-          (p) => `
-            <div class="list-item">
-              <div class="list-item-info">
-                <span class="list-item-name">${escapeHtml(p.name)}</span>
-                <span class="list-item-sub">${p.has_wishlist ? "Wishlist added" : "No wishlist yet"}</span>
-              </div>
-              <div class="list-item-actions">
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  data-copy-token="${escapeHtml(p.reveal_token)}"
-                  data-copy-name="${escapeHtml(p.name)}"
-                >Copy Private Link</button>
-                <button
-                  type="button"
-                  class="btn btn-danger-ghost"
-                  data-remove-participant="${escapeHtml(p.id)}"
-                  data-remove-name="${escapeHtml(p.name)}"
-                  ${isDrawn ? "disabled" : ""}
-                >Remove</button>
-              </div>
-            </div>
-          `
-        )
-        .join("");
+      statusBox.className = "alert alert-info";
+      statusBox.textContent = `${participants.length} people have joined and are ready!`;
+      drawBtn.classList.remove("hidden");
+      drawBtn.disabled = false;
+      resetBtn.classList.add("hidden");
     }
 
-    // Event edit form
-    $("admin-edit-title").value = g.title || "";
-    $("admin-edit-budget").value = g.budget || "";
-    $("admin-edit-date").value = g.exchange_date || "";
-    $("admin-edit-location").value = g.location || "";
-    $("admin-edit-notes").value = g.notes || "";
+    // Step 5: Edit event form
+    $("host-edit-title").value = g.title || "";
+    $("host-edit-budget").value = g.budget || "";
+    $("host-edit-date").value = g.exchange_date || "";
+    $("host-edit-location").value = g.location || "";
+    $("host-edit-notes").value = g.notes || "";
   }
 
-  async function refreshPublicGroup() {
-    if (!state.code) return;
-    state.group = await DB.getGroupPublic(state.code);
-    rememberGroup(state.group.code, state.group.title);
-    renderGroupHeader();
-    renderRoster();
-    renderJoinTab();
-  }
-
-  async function unlockAdmin(pin) {
-    try {
-      const data = await DB.adminGetGroup({ code: state.code, adminPin: pin });
-      state.adminPin = pin;
-      state.adminData = data;
-      renderAdminTab();
-    } catch (err) {
-      showToast(err.message || "Invalid organizer PIN.", true);
-    }
-  }
-
-  // Event Listeners
+  // =========================================================
+  // EVENT LISTENERS
+  // =========================================================
   function bindEvents() {
-    $("brand-home-btn").addEventListener("click", () => showHomeView(true));
-    $("nav-home-btn").addEventListener("click", () => showHomeView(true));
+    // Global Show/Hide passcode toggles
+    document.addEventListener("click", (e) => {
+      const toggle = e.target.closest("[data-toggle-pin]");
+      if (!toggle) return;
+      const input = $(toggle.dataset.togglePin);
+      if (!input) return;
+      const showing = input.type === "text";
+      input.type = showing ? "password" : "text";
+      toggle.textContent = showing ? "Show" : "Hide";
+    });
+
+    // Global "Back to Group" links
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("[data-back-group]")) return;
+      if (state.code) {
+        setUrlParams({ code: state.code }, true);
+        renderGroupLobby();
+        showScreen("group");
+      } else {
+        goHome(true);
+      }
+    });
+
+    $("brand-home-btn").addEventListener("click", () => goHome(true));
+    $("nav-home-btn").addEventListener("click", () => goHome(true));
+    $("create-back-btn").addEventListener("click", () => goHome(true));
+    $("go-create-btn").addEventListener("click", () => showScreen("create"));
 
     // Recent groups click
     $("recent-groups-list").addEventListener("click", (e) => {
@@ -578,7 +780,7 @@
       openGroup(card.dataset.openCode);
     });
 
-    // Home: Join by code
+    // Home: open by group code
     $("home-join-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const code = $("home-group-code").value.trim().toUpperCase();
@@ -586,7 +788,7 @@
       await openGroup(code);
     });
 
-    // Home: Create group
+    // Create new group
     $("create-group-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
@@ -603,8 +805,8 @@
           notes: $("create-notes").value
         });
         e.target.reset();
-        showToast(`Group created! Code: ${created.code}`);
-        await openGroup(created.code, { tab: "admin", adminPin });
+        showToast(`Group created! Share code ${created.code} with everyone.`);
+        await openGroup(created.code, { openHost: true, adminPin });
       } catch (err) {
         showToast(err.message || "Could not create group.", true);
       } finally {
@@ -612,14 +814,13 @@
       }
     });
 
-    // Tabs
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        setActiveTab(btn.dataset.tab);
-      });
+    // Lobby -> Open Host Controls
+    $("open-host-btn").addEventListener("click", () => {
+      renderHostScreen();
+      showScreen("host");
     });
 
-    // Join Group as Participant
+    // Join Group form
     $("join-participant-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
@@ -640,11 +841,9 @@
             code: state.code,
             adminPin: state.adminPin
           });
-          renderAdminTab();
         }
-        await unlockPortalByToken(joined.reveal_token);
-        setActiveTab("portal");
-        showToast(`Welcome, ${joined.name}! Save your personal link below.`);
+        await openParticipantByToken(joined.reveal_token);
+        showToast(`You're in, ${joined.name}!`);
       } catch (err) {
         showToast(err.message || "Could not join group.", true);
       } finally {
@@ -652,42 +851,63 @@
       }
     });
 
-    // Portal: Login with Name + PIN
-    $("portal-login-form").addEventListener("submit", async (e) => {
+    // Sign In: Tap Your Name
+    $("signin-name-grid").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-pick-name]");
+      if (!btn) return;
+      state.selectedSignInName = btn.dataset.pickName;
+      $("signin-selected-name").textContent = state.selectedSignInName;
+      $("signin-name-grid").classList.add("hidden");
+      $("signin-pin-form").classList.remove("hidden");
+      $("signin-pin-input").value = "";
+      $("signin-pin-input").focus();
+    });
+
+    $("signin-change-name-btn").addEventListener("click", () => {
+      state.selectedSignInName = null;
+      $("signin-name-grid").classList.remove("hidden");
+      $("signin-pin-form").classList.add("hidden");
+    });
+
+    $("signin-pin-form").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!state.selectedSignInName) return;
       const btn = e.target.querySelector('button[type="submit"]');
       btn.disabled = true;
       try {
         const data = await DB.getParticipantPortal({
           code: state.code,
-          name: $("portal-name").value,
-          pin: $("portal-pin").value
+          name: state.selectedSignInName,
+          pin: $("signin-pin-input").value
         });
         e.target.reset();
+        $("signin-name-grid").classList.remove("hidden");
+        $("signin-pin-form").classList.add("hidden");
         state.portalData = data;
         state.matchRevealed = false;
-        renderPortalTab();
+        saveProfile(state.code, data.participant.name, data.participant.reveal_token);
+        renderMyScreen();
+        showScreen("me");
       } catch (err) {
-        showToast(err.message || "Could not unlock portal.", true);
+        showToast("That secret code did not match. Try again or ask the host for a 1-tap link.", true);
       } finally {
         btn.disabled = false;
       }
     });
 
-    // Portal: Logout / Switch
-    $("portal-logout-btn").addEventListener("click", () => {
+    // My Secret Santa screen actions
+    $("me-switch-btn").addEventListener("click", () => {
+      clearSavedProfile(state.code);
       state.portalData = null;
       state.matchRevealed = false;
       setUrlParams({ code: state.code }, true);
-      renderPortalTab();
+      openSignInScreen();
     });
 
-    // Portal: Copy personal link
     $("copy-personal-link-btn").addEventListener("click", () => {
-      copyText($("portal-personal-link").value, "Personal link copied!");
+      copyText($("me-personal-link").value, "Your private link was copied!");
     });
 
-    // Portal: Save updated wishlist
     $("update-wishlist-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!state.portalData) return;
@@ -705,120 +925,60 @@
         state.portalData.participant.dislikes = updated.dislikes;
         state.portalData.participant.gift_links = updated.gift_links;
         await refreshPublicGroup();
-        showToast("Wishlist saved!");
+        showToast("Gift ideas saved!");
       } catch (err) {
-        showToast(err.message || "Could not save wishlist.", true);
+        showToast(err.message || "Could not save gift ideas.", true);
       } finally {
         btn.disabled = false;
       }
     });
 
-    // Admin: Unlock
-    $("admin-login-form").addEventListener("submit", async (e) => {
+    // Host Controls unlock & lock
+    $("host-login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const pin = $("admin-pin-input").value.trim();
+      const pin = $("host-pin-input").value.trim();
       if (!pin) return;
-      await unlockAdmin(pin);
+      await unlockHost(pin);
       e.target.reset();
     });
 
-    // Admin: Lock
-    $("admin-lock-btn").addEventListener("click", () => {
+    $("host-lock-btn").addEventListener("click", () => {
       state.adminPin = null;
       state.adminData = null;
-      renderAdminTab();
+      renderHostScreen();
     });
 
-    // Admin: Draw names
-    $("admin-draw-btn").addEventListener("click", async () => {
-      if (!state.adminPin) return;
-      if (!window.confirm("Draw Secret Santa names now? Participants will be able to reveal their matches immediately.")) {
-        return;
-      }
-      const btn = $("admin-draw-btn");
-      btn.disabled = true;
-      try {
-        state.adminData = await DB.adminDrawNames({
-          code: state.code,
-          adminPin: state.adminPin
-        });
-        await refreshPublicGroup();
-        renderAdminTab();
-        if (state.portalData) {
-          await unlockPortalByToken(state.portalData.participant.reveal_token);
+    // Host Step 1: Share or Copy Invite Link
+    $("host-share-btn").addEventListener("click", async () => {
+      if (!state.group) return;
+      const url = buildGroupUrl(state.group.code);
+      const text = `You're invited to ${state.group.title} Secret Santa! Tap the link to join (Group Code: ${state.group.code}):`;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: state.group.title, text, url });
+          return;
+        } catch (_) {
+          // User canceled or share unavailable; fall back to copy
         }
-        showToast("Secret Santa names drawn!");
-      } catch (err) {
-        showToast(err.message || "Could not draw names.", true);
-      } finally {
-        btn.disabled = false;
       }
+      copyText(`${text} ${url}`, "Invite message and link copied! Paste it in your group chat.");
     });
 
-    // Admin: Reset draw
-    $("admin-reset-btn").addEventListener("click", async () => {
-      if (!state.adminPin) return;
-      if (!window.confirm("Reset the draw? This erases all current Secret Santa matches and reopens the group.")) {
-        return;
-      }
-      try {
-        state.adminData = await DB.adminResetDraw({
-          code: state.code,
-          adminPin: state.adminPin
-        });
-        await refreshPublicGroup();
-        renderAdminTab();
-        if (state.portalData) {
-          await unlockPortalByToken(state.portalData.participant.reveal_token);
-        }
-        showToast("Draw reset. Group is open again.");
-      } catch (err) {
-        showToast(err.message || "Could not reset draw.", true);
-      }
+    $("host-copy-btn").addEventListener("click", () => {
+      if (!state.group) return;
+      copyText(buildGroupUrl(state.group.code), "Invite link copied!");
     });
 
-    // Admin: Add exclusion
-    $("admin-exclusion-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (!state.adminPin) return;
-      try {
-        state.adminData = await DB.adminAddExclusion({
-          code: state.code,
-          adminPin: state.adminPin,
-          giverId: $("excl-giver").value,
-          excludedRecipientId: $("excl-recipient").value,
-          bidirectional: $("excl-bidirectional").checked
-        });
-        renderAdminTab();
-        showToast("Exclusion rule added.");
-      } catch (err) {
-        showToast(err.message || "Could not add exclusion rule.", true);
-      }
+    $("host-join-self-btn").addEventListener("click", () => {
+      openJoinScreen(state.group ? state.group.organizer_name : "");
     });
 
-    // Admin: Remove exclusion
-    $("admin-exclusions-list").addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-remove-exclusion]");
-      if (!btn || !state.adminPin) return;
-      try {
-        state.adminData = await DB.adminRemoveExclusion({
-          code: state.code,
-          adminPin: state.adminPin,
-          exclusionId: btn.dataset.removeExclusion
-        });
-        renderAdminTab();
-        showToast("Exclusion rule removed.");
-      } catch (err) {
-        showToast(err.message || "Could not remove exclusion rule.", true);
-      }
-    });
-
-    // Admin: Participant actions (Copy private link / Remove)
-    $("admin-participants-list").addEventListener("click", async (e) => {
+    // Host Step 2: Participant actions
+    $("host-participants-list").addEventListener("click", async (e) => {
       const copyBtn = e.target.closest("[data-copy-token]");
       if (copyBtn) {
         const link = buildGroupUrl(state.code, { token: copyBtn.dataset.copyToken });
-        copyText(link, `Private link copied for ${copyBtn.dataset.copyName}.`);
+        copyText(link, `Private 1-tap link copied for ${copyBtn.dataset.copyName}. Send it only to them!`);
         return;
       }
 
@@ -834,16 +994,92 @@
             participantId: removeBtn.dataset.removeParticipant
           });
           await refreshPublicGroup();
-          renderAdminTab();
-          showToast(`${removeBtn.dataset.removeName} removed.`);
+          renderHostScreen();
+          showToast(`${removeBtn.dataset.removeName} was removed.`);
         } catch (err) {
-          showToast(err.message || "Could not remove participant.", true);
+          showToast(err.message || "Could not remove person.", true);
         }
       }
     });
 
-    // Admin: Update event details
-    $("admin-event-form").addEventListener("submit", async (e) => {
+    // Host Step 3: Add / remove pair rules
+    $("host-exclusion-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.adminPin) return;
+      try {
+        state.adminData = await DB.adminAddExclusion({
+          code: state.code,
+          adminPin: state.adminPin,
+          giverId: $("excl-giver").value,
+          excludedRecipientId: $("excl-recipient").value,
+          bidirectional: $("excl-bidirectional").checked
+        });
+        renderHostScreen();
+        showToast("Pair rule added.");
+      } catch (err) {
+        showToast(err.message || "Could not add pair rule.", true);
+      }
+    });
+
+    $("host-exclusions-list").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-remove-exclusion]");
+      if (!btn || !state.adminPin) return;
+      try {
+        state.adminData = await DB.adminRemoveExclusion({
+          code: state.code,
+          adminPin: state.adminPin,
+          exclusionId: btn.dataset.removeExclusion
+        });
+        renderHostScreen();
+        showToast("Pair rule removed.");
+      } catch (err) {
+        showToast(err.message || "Could not remove pair rule.", true);
+      }
+    });
+
+    // Host Step 4: Draw / Reset
+    $("host-draw-btn").addEventListener("click", async () => {
+      if (!state.adminPin) return;
+      if (!window.confirm("Draw Secret Santa names now? Everyone will be able to see who they got right away.")) {
+        return;
+      }
+      const btn = $("host-draw-btn");
+      btn.disabled = true;
+      try {
+        state.adminData = await DB.adminDrawNames({
+          code: state.code,
+          adminPin: state.adminPin
+        });
+        await refreshPublicGroup();
+        renderHostScreen();
+        showToast("Secret Santa names have been drawn!");
+      } catch (err) {
+        showToast(err.message || "Could not draw names.", true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("host-reset-btn").addEventListener("click", async () => {
+      if (!state.adminPin) return;
+      if (!window.confirm("Start over and erase all current matches? You will need to draw names again.")) {
+        return;
+      }
+      try {
+        state.adminData = await DB.adminResetDraw({
+          code: state.code,
+          adminPin: state.adminPin
+        });
+        await refreshPublicGroup();
+        renderHostScreen();
+        showToast("Draw reset. New people can join again.");
+      } catch (err) {
+        showToast(err.message || "Could not reset draw.", true);
+      }
+    });
+
+    // Host Step 5: Edit event details
+    $("host-event-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!state.adminPin) return;
       const btn = e.target.querySelector('button[type="submit"]');
@@ -852,23 +1088,22 @@
         state.adminData = await DB.adminUpdateEvent({
           code: state.code,
           adminPin: state.adminPin,
-          title: $("admin-edit-title").value,
-          budget: $("admin-edit-budget").value,
-          exchangeDate: $("admin-edit-date").value || null,
-          location: $("admin-edit-location").value,
-          notes: $("admin-edit-notes").value
+          title: $("host-edit-title").value,
+          budget: $("host-edit-budget").value,
+          exchangeDate: $("host-edit-date").value || null,
+          location: $("host-edit-location").value,
+          notes: $("host-edit-notes").value
         });
         await refreshPublicGroup();
-        renderAdminTab();
-        showToast("Event details updated.");
+        renderHostScreen();
+        showToast("Event details updated!");
       } catch (err) {
-        showToast(err.message || "Could not update event.", true);
+        showToast(err.message || "Could not save changes.", true);
       } finally {
         btn.disabled = false;
       }
     });
 
-    // Browser back/forward support
     window.addEventListener("popstate", () => {
       routeFromUrl();
     });
@@ -881,21 +1116,14 @@
     if (code) {
       openGroup(code, { token, updateUrl: false });
     } else {
-      showHomeView(false);
+      goHome(false);
     }
   }
 
   function init() {
-    const pill = $("mode-pill");
-    if (DB.mode === "supabase") {
-      pill.textContent = "Live Sync";
-      pill.classList.add("live");
-      $("preview-banner").classList.add("hidden");
-    } else {
-      pill.textContent = "Preview Mode";
+    if (DB.mode !== "supabase") {
       $("preview-banner").classList.remove("hidden");
     }
-
     bindEvents();
     routeFromUrl();
   }
