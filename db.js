@@ -156,6 +156,7 @@
         reveal_token: p.reveal_token,
         has_wishlist: Boolean((p.wishlist || "").trim() || (p.gift_links || "").trim()),
         has_opened: Boolean(p.opened_at),
+        is_claimed: Boolean(p.claimed_at),
         opened_at: p.opened_at || null,
         created_at: p.created_at
       })),
@@ -246,16 +247,18 @@
           id: p.id,
           name: p.name,
           has_wishlist: Boolean((p.wishlist || "").trim() || (p.gift_links || "").trim()),
-          has_opened: Boolean(p.opened_at)
+          has_opened: Boolean(p.opened_at),
+          is_claimed: Boolean(p.claimed_at)
         }))
       };
     },
 
-    async openParticipantById({ code, participantId }) {
+    async claimOrOpenParticipant({ code, participantId, token = null }) {
       if (mode === "supabase") {
-        return callRpc("open_participant_by_id", {
+        return callRpc("claim_or_open_participant", {
           p_code: code,
-          p_participant_id: participantId
+          p_participant_id: participantId,
+          p_token: token || null
         });
       }
 
@@ -263,6 +266,30 @@
       const group = getLocalGroupOrThrow(store, code);
       const participant = group.participants.find((p) => p.id === participantId);
       if (!participant) throw new Error("Person not found in this group.");
+
+      const cleanToken = token ? String(token).trim() : "";
+      if (cleanToken) {
+        if (participant.reveal_token !== cleanToken) {
+          throw new Error(
+            `This device does not have access to ${participant.name}'s name. Ask the organizer if you need it unlocked.`
+          );
+        }
+        participant.claimed_at = participant.claimed_at || new Date().toISOString();
+        if (group.status === "drawn") {
+          participant.opened_at = participant.opened_at || new Date().toISOString();
+        }
+      } else {
+        if (participant.claimed_at) {
+          throw new Error(
+            "This name was already opened on another device. Ask the organizer if you switched phones or need it unlocked."
+          );
+        }
+        participant.claimed_at = new Date().toISOString();
+        if (group.status === "drawn") {
+          participant.opened_at = participant.opened_at || new Date().toISOString();
+        }
+      }
+      saveLocalStore(store);
 
       let match = null;
       if (group.status === "drawn" && group.matches[participant.id]) {
@@ -295,28 +322,11 @@
           wishlist: participant.wishlist,
           dislikes: participant.dislikes,
           gift_links: participant.gift_links,
+          claimed_at: participant.claimed_at,
           opened_at: participant.opened_at || null
         },
         match
       };
-    },
-
-    async markMatchOpened({ code, participantId }) {
-      if (mode === "supabase") {
-        return callRpc("mark_match_opened", {
-          p_code: code,
-          p_participant_id: participantId
-        });
-      }
-
-      const store = loadLocalStore();
-      const group = getLocalGroupOrThrow(store, code);
-      const participant = group.participants.find((p) => p.id === participantId);
-      if (participant && group.status === "drawn" && !participant.opened_at) {
-        participant.opened_at = new Date().toISOString();
-        saveLocalStore(store);
-      }
-      return { ok: true };
     },
 
     async getParticipantPortal({ code, token }) {
@@ -333,7 +343,7 @@
       const group = getLocalGroupOrThrow(store, code);
       const participant = group.participants.find((p) => p.reveal_token === String(token || "").trim());
       if (!participant) throw new Error("Personal link is not valid for this group.");
-      return this.openParticipantById({ code, participantId: participant.id });
+      return this.claimOrOpenParticipant({ code, participantId: participant.id, token: participant.reveal_token });
     },
 
     async updateParticipantWishlist({ code, token, wishlist, dislikes, giftLinks }) {
@@ -401,10 +411,32 @@
         wishlist: "",
         dislikes: "",
         gift_links: "",
+        claimed_at: null,
         opened_at: null,
         created_at: new Date().toISOString()
       });
       saveLocalStore(store);
+      return formatLocalAdminResponse(group);
+    },
+
+    async adminUnlockParticipant({ code, adminPin, participantId }) {
+      if (mode === "supabase") {
+        return callRpc("admin_unlock_participant", {
+          p_code: code,
+          p_admin_pin: adminPin,
+          p_participant_id: participantId
+        });
+      }
+
+      const store = loadLocalStore();
+      const group = verifyLocalAdmin(store, code, adminPin);
+      const participant = group.participants.find((p) => p.id === participantId);
+      if (participant) {
+        participant.claimed_at = null;
+        participant.opened_at = null;
+        participant.reveal_token = randomToken();
+        saveLocalStore(store);
+      }
       return formatLocalAdminResponse(group);
     },
 
@@ -545,6 +577,7 @@
       group.matches = {};
       group.participants.forEach((p) => {
         p.opened_at = null;
+        p.claimed_at = null;
       });
       group.status = "open";
       saveLocalStore(store);

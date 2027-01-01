@@ -164,15 +164,19 @@
           <h2 class="card-title-lg" id="picker-heading">Tap your name</h2>
           <p class="card-subtitle" id="picker-subtitle">Pick your own name below to see who you got.</p>
         </div>
-        <div id="name-picker-grid" class="name-picker-grid"></div>
+        <div id="my-claimed-area" class="hidden"></div>
+        <div id="name-picker-section">
+          <p id="other-names-label" class="section-label hidden" style="margin-top:1.4rem;">Other people in this group (locked on this device)</p>
+          <div id="name-picker-grid" class="name-picker-grid"></div>
+        </div>
       </div>
 
       <!-- Confirmation Step ("Are you [Name]?") -->
       <div id="confirm-card" class="card card-featured confirm-box hidden">
         <div class="confirm-icon" aria-hidden="true">🎄</div>
-        <p class="confirm-eyebrow">Quick check before we open it</p>
+        <p class="confirm-eyebrow">Quick check before we lock your name</p>
         <h2 class="card-title-lg">Are you <span id="confirm-name" class="highlight-name"></span>?</h2>
-        <p class="card-subtitle" id="confirm-subtext">Make sure nobody else is looking at your screen!</p>
+        <p class="card-subtitle" id="confirm-subtext">Once you continue, only your name can be tapped on this phone so nobody else can peek at yours.</p>
         <div class="button-stack" style="margin-top:1.4rem;">
           <button type="button" class="btn btn-accent btn-lg btn-full" id="confirm-yes-btn">Yes, Show My Secret Santa</button>
           <button type="button" class="btn btn-secondary btn-lg btn-full" id="confirm-no-btn">No, Go Back to Names</button>

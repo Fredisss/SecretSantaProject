@@ -1005,3 +1005,146 @@ revoke execute on function public.admin_add_participant(text, text, text) from p
 grant execute on function public.open_participant_by_id(text, uuid) to anon, authenticated;
 grant execute on function public.mark_match_opened(text, uuid) to anon, authenticated;
 grant execute on function public.admin_add_participant(text, text, text) to anon, authenticated;
+
+-- ============================================================
+-- 8. Single-Name Device Claim Lock & Organizer Unlock
+-- ============================================================
+
+alter table public.participants
+  add column if not exists claimed_at timestamptz;
+
+drop function if exists public.open_participant_by_id(text, uuid);
+
+create or replace function public.claim_or_open_participant(
+  p_code text,
+  p_participant_id uuid,
+  p_token text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, extensions
+as $$
+declare
+  v_group public.groups;
+  v_participant public.participants;
+  v_recipient public.participants;
+  v_match jsonb := null;
+  v_clean_token text := nullif(trim(coalesce(p_token, '')), '');
+begin
+  select * into v_group
+  from public.groups
+  where code = upper(trim(coalesce(p_code, '')));
+
+  if not found then
+    raise exception 'Group not found.';
+  end if;
+
+  select * into v_participant
+  from public.participants
+  where group_id = v_group.id and id = p_participant_id;
+
+  if not found then
+    raise exception 'Person not found in this group.';
+  end if;
+
+  if v_clean_token is not null then
+    if v_participant.reveal_token <> v_clean_token then
+      raise exception 'This device does not have access to %''s name. Ask the organizer if you need it unlocked.', v_participant.name;
+    end if;
+
+    update public.participants
+    set
+      claimed_at = coalesce(claimed_at, now()),
+      opened_at = case when v_group.status = 'drawn' then coalesce(opened_at, now()) else opened_at end
+    where id = v_participant.id
+    returning * into v_participant;
+  else
+    update public.participants
+    set
+      claimed_at = now(),
+      opened_at = case when v_group.status = 'drawn' then coalesce(opened_at, now()) else opened_at end
+    where id = v_participant.id and claimed_at is null
+    returning * into v_participant;
+
+    if not found then
+      raise exception 'This name was already opened on another device. Ask the organizer if you switched phones or need it unlocked.';
+    end if;
+  end if;
+
+  if v_group.status = 'drawn' then
+    select r.* into v_recipient
+    from public.matches m
+    join public.participants r on r.id = m.recipient_id
+    where m.group_id = v_group.id and m.giver_id = v_participant.id;
+
+    if found then
+      v_match := jsonb_build_object(
+        'name', v_recipient.name,
+        'wishlist', v_recipient.wishlist,
+        'dislikes', v_recipient.dislikes,
+        'gift_links', v_recipient.gift_links
+      );
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'group', jsonb_build_object(
+      'code', v_group.code,
+      'title', v_group.title,
+      'organizer_name', v_group.organizer_name,
+      'budget', v_group.budget,
+      'exchange_date', v_group.exchange_date,
+      'location', v_group.location,
+      'notes', v_group.notes,
+      'status', v_group.status
+    ),
+    'participant', jsonb_build_object(
+      'id', v_participant.id,
+      'name', v_participant.name,
+      'reveal_token', v_participant.reveal_token,
+      'wishlist', v_participant.wishlist,
+      'dislikes', v_participant.dislikes,
+      'gift_links', v_participant.gift_links,
+      'claimed_at', v_participant.claimed_at,
+      'opened_at', v_participant.opened_at
+    ),
+    'match', v_match
+  );
+end;
+$$;
+
+create or replace function public.admin_unlock_participant(
+  p_code text,
+  p_admin_pin text,
+  p_participant_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, private, extensions
+as $$
+declare
+  v_group public.groups;
+  v_new_token text;
+begin
+  v_group := private.verify_admin_group(p_code, p_admin_pin);
+
+  v_new_token := encode(gen_random_bytes(16), 'hex');
+
+  update public.participants
+  set
+    claimed_at = null,
+    opened_at = null,
+    reveal_token = v_new_token
+  where group_id = v_group.id and id = p_participant_id;
+
+  return public.admin_get_group(p_code, p_admin_pin);
+end;
+$$;
+
+revoke execute on function public.claim_or_open_participant(text, uuid, text) from public;
+revoke execute on function public.admin_unlock_participant(text, text, uuid) from public;
+
+grant execute on function public.claim_or_open_participant(text, uuid, text) to anon, authenticated;
+grant execute on function public.admin_unlock_participant(text, text, uuid) to anon, authenticated;

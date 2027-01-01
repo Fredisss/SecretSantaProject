@@ -683,17 +683,52 @@ textarea {
   transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
 }
 
-.name-pick-btn:hover {
+.name-pick-btn:hover:not(:disabled) {
   border-color: var(--pine);
   background: var(--pine-soft);
   transform: translateY(-2px);
   box-shadow: var(--shadow-sm);
 }
 
+.name-pick-btn.locked,
+.name-pick-btn:disabled {
+  background: #f1ede6;
+  border-color: #dfd7ca;
+  color: #8b8f8b;
+  cursor: not-allowed;
+  opacity: 0.78;
+  transform: none;
+  box-shadow: none;
+}
+
 .name-pick-tag {
   font-size: 0.76rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.my-claimed-card {
+  background: linear-gradient(180deg, #ffffff 0%, #eef7f2 100%);
+  border: 2px solid #9dc9b1;
+  border-radius: var(--radius-md);
+  padding: 1.3rem;
+  text-align: center;
+}
+
+.my-claimed-note {
+  font-size: 0.94rem;
+  color: var(--pine);
+  margin-top: 0.75rem;
+}
+
+.recheck-tip {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--pine-soft);
+  border: 1px solid #c3ddd0;
+  color: var(--pine);
+  font-size: 0.94rem;
 }
 
 /* Confirmation Box ("Are you [Name]?") */

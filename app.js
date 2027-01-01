@@ -1,6 +1,7 @@
 (function () {
   const DB = window.SecretSantaDB;
   const RECENT_KEY = "secret_santa_recent_groups_v1";
+  const CLAIMED_KEY = "secret_santa_claimed_v1";
 
   const SCREENS = ["home", "create", "group", "me", "host"];
 
@@ -59,7 +60,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.classList.remove("show");
-    }, 3600);
+    }, 3800);
   }
 
   async function copyText(text, successMsg = "Copied!") {
@@ -98,6 +99,35 @@
       });
   }
 
+  // Device memory: claimed identity per group
+  function getAllClaims() {
+    try {
+      const raw = localStorage.getItem(CLAIMED_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function getClaim(code) {
+    if (!code) return null;
+    return getAllClaims()[code] || null;
+  }
+
+  function saveClaim(code, { id, name, token }) {
+    if (!code || !id || !token) return;
+    const all = getAllClaims();
+    all[code] = { id, name, token };
+    localStorage.setItem(CLAIMED_KEY, JSON.stringify(all));
+  }
+
+  function clearClaim(code) {
+    if (!code) return;
+    const all = getAllClaims();
+    delete all[code];
+    localStorage.setItem(CLAIMED_KEY, JSON.stringify(all));
+  }
+
   // Recent groups
   function getRecentGroups() {
     try {
@@ -125,17 +155,19 @@
     }
     section.classList.remove("hidden");
     container.innerHTML = list
-      .map(
-        (g) => `
+      .map((g) => {
+        const claim = getClaim(g.code);
+        const sub = claim ? `Your name: ${claim.name} · Tap to re-check anytime` : "Tap to open";
+        return `
           <button type="button" class="recent-card" data-open-code="${escapeHtml(g.code)}">
             <div>
               <div class="recent-card-title">${escapeHtml(g.title)}</div>
-              <div class="recent-card-sub">Tap to open</div>
+              <div class="recent-card-sub">${escapeHtml(sub)}</div>
             </div>
             <span class="recent-arrow" aria-hidden="true">&rarr;</span>
           </button>
-        `
-      )
+        `;
+      })
       .join("");
   }
 
@@ -233,7 +265,7 @@
   }
 
   // =========================================================
-  // RENDER: GROUP PAGE (SHARED LINK — TAP YOUR NAME)
+  // RENDER: GROUP PAGE (DEVICE-LOCKED SINGLE NAME FLOW)
   // =========================================================
   function renderGroupPage() {
     const g = state.group;
@@ -242,7 +274,7 @@
     const isDrawn = g.status === "drawn";
     const participants = g.participants || [];
     const statusText = isDrawn
-      ? "Names are ready — tap your name below!"
+      ? "Names are ready!"
       : "Getting ready — names not drawn yet";
 
     $("event-banner").innerHTML = `
@@ -276,36 +308,106 @@
     if (showingConfirm) {
       $("confirm-name").textContent = state.pendingPerson.name;
       $("confirm-subtext").textContent = isDrawn
-        ? "Make sure nobody else is looking at your screen!"
-        : "You can add your gift ideas while waiting for the draw.";
+        ? `Once you continue, only ${state.pendingPerson.name} can be opened on this device (so you can re-check anytime if you forget, and nobody else can tap your name).`
+        : `Once you continue, ${state.pendingPerson.name} will be linked to this device so only you can view your Secret Santa when names are drawn.`;
       $("confirm-yes-btn").textContent = isDrawn
         ? `Yes, I'm ${state.pendingPerson.name} — Show Who I Got`
         : `Yes, I'm ${state.pendingPerson.name}`;
       return;
     }
 
+    // Check if this device already claimed a name in this group
+    let myClaim = getClaim(g.code);
+    if (myClaim) {
+      const serverPerson = participants.find((p) => p.id === myClaim.id);
+      // If removed or unlocked by organizer, clear stale local claim
+      if (!serverPerson || !serverPerson.is_claimed) {
+        clearClaim(g.code);
+        myClaim = null;
+      } else {
+        myClaim.name = serverPerson.name;
+      }
+    }
+
+    const myArea = $("my-claimed-area");
+    const otherLabel = $("other-names-label");
+    const grid = $("name-picker-grid");
+
     if (!participants.length) {
+      myArea.classList.add("hidden");
+      otherLabel.classList.add("hidden");
       $("picker-heading").textContent = "Waiting for names";
       $("picker-subtitle").textContent = `${g.organizer_name} has not added the names yet. Check back soon!`;
-      $("name-picker-grid").innerHTML = "";
+      grid.innerHTML = "";
       return;
     }
 
-    if (isDrawn) {
-      $("picker-heading").textContent = "Tap your name to see who you got!";
-      $("picker-subtitle").textContent = "Only tap your own name so you don't spoil someone else's surprise.";
-    } else {
-      $("picker-heading").textContent = "Tap your name to add gift ideas";
-      $("picker-subtitle").textContent = `${g.organizer_name} has not drawn names yet, but you can pick your name and write what gifts you like.`;
+    // CASE 1: This device ALREADY claimed their own name -> ONLY their name is tappable!
+    if (myClaim) {
+      $("picker-heading").textContent = `Welcome back, ${myClaim.name}!`;
+      $("picker-subtitle").textContent = isDrawn
+        ? "Forgot who you got? Tap your name below anytime to check again."
+        : "Tap your name below anytime to check status or update your gift ideas.";
+
+      myArea.classList.remove("hidden");
+      myArea.innerHTML = `
+        <div class="my-claimed-card">
+          <button type="button" class="btn ${isDrawn ? "btn-accent" : "btn-primary"} btn-lg btn-full" id="reopen-my-name-btn">
+            🎁 ${escapeHtml(myClaim.name)} — ${isDrawn ? "Tap to See Who You Got" : "Open My Page"}
+          </button>
+          <p class="my-claimed-note">
+            You can come back to this link and tap your name as many times as you need.
+          </p>
+        </div>
+      `;
+
+      $("reopen-my-name-btn").addEventListener("click", () => {
+        claimOrOpen(myClaim.id, myClaim.token);
+      });
+
+      const others = participants.filter((p) => p.id !== myClaim.id);
+      if (others.length) {
+        otherLabel.classList.remove("hidden");
+        grid.innerHTML = others
+          .map(
+            (p) => `
+              <button type="button" class="name-pick-btn locked" disabled>
+                <span>${escapeHtml(p.name)}</span>
+                <span class="name-pick-tag">Locked 🔒</span>
+              </button>
+            `
+          )
+          .join("");
+      } else {
+        otherLabel.classList.add("hidden");
+        grid.innerHTML = "";
+      }
+      return;
     }
 
-    $("name-picker-grid").innerHTML = participants
+    // CASE 2: First time on this device -> Only UNCLAIMED names are tappable
+    myArea.classList.add("hidden");
+    otherLabel.classList.add("hidden");
+
+    if (isDrawn) {
+      $("picker-heading").textContent = "Tap your name to see who you got!";
+      $("picker-subtitle").textContent =
+        "Only tap your own name. Once opened, your name locks to this phone so you can re-tap it anytime if you forget — and no one else can open yours.";
+    } else {
+      $("picker-heading").textContent = "Tap your name to add gift ideas";
+      $("picker-subtitle").textContent =
+        `Only tap your own name. Your name will link to this phone so you can check who you got once ${g.organizer_name} draws names.`;
+    }
+
+    grid.innerHTML = participants
       .map((p) => {
-        let tag = "";
-        if (isDrawn && p.has_opened) {
-          tag = `<span class="name-pick-tag">Checked ✓</span>`;
-        } else if (!isDrawn && p.has_wishlist) {
-          tag = `<span class="name-pick-tag">Gift ideas added ✓</span>`;
+        if (p.is_claimed) {
+          return `
+            <button type="button" class="name-pick-btn locked" disabled>
+              <span>${escapeHtml(p.name)}</span>
+              <span class="name-pick-tag">Already opened 🔒</span>
+            </button>
+          `;
         }
         return `
           <button
@@ -315,7 +417,7 @@
             data-pick-name="${escapeHtml(p.name)}"
           >
             <span>${escapeHtml(p.name)}</span>
-            ${tag}
+            <span class="name-pick-tag">Tap if this is you</span>
           </button>
         `;
       })
@@ -325,39 +427,50 @@
   // =========================================================
   // SCREEN: MY SECRET SANTA (MATCH & GIFT IDEAS)
   // =========================================================
-  async function openPersonById(participantId) {
+  async function claimOrOpen(participantId, token = null) {
     try {
-      const data = await DB.openParticipantById({ code: state.code, participantId });
+      const data = await DB.claimOrOpenParticipant({
+        code: state.code,
+        participantId,
+        token
+      });
+
       state.portalData = data;
       state.matchHidden = false;
       state.pendingPerson = null;
 
-      if (data.group.status === "drawn" && data.match) {
-        // Record that this person opened their match (fire-and-forget safe)
-        DB.markMatchOpened({ code: state.code, participantId }).catch(() => {});
-      }
+      // Lock this device to this participant's name so they can re-tap anytime
+      saveClaim(state.code, {
+        id: data.participant.id,
+        name: data.participant.name,
+        token: data.participant.reveal_token
+      });
+      renderRecentGroups();
 
       renderMyScreen();
       showScreen("me");
     } catch (err) {
-      showToast(err.message || "Could not load your Secret Santa.", true);
+      // If a saved token was revoked (organizer unlocked their name), clear local claim
+      if (token) {
+        clearClaim(state.code);
+      }
+      showToast(err.message || "Could not open that name.", true);
+      await refreshPublicGroup();
+      showScreen("group");
     }
   }
 
   async function openPersonByToken(token) {
     try {
       const data = await DB.getParticipantPortal({ code: state.code, token });
-      state.portalData = data;
-      state.matchHidden = false;
-      state.pendingPerson = null;
-      if (data.group.status === "drawn" && data.match) {
-        DB.markMatchOpened({ code: state.code, participantId: data.participant.id }).catch(() => {});
-      }
-      renderMyScreen();
-      showScreen("me");
+      // Claim/lock this device using their valid direct-link token
+      await claimOrOpen(data.participant.id, token);
+      // Clean token out of URL bar so sharing the URL accidentally doesn't leak their token
+      setUrlParams({ group: state.code }, true);
     } catch (err) {
-      showToast(err.message || "Could not open that link.", true);
-      renderGroupPage();
+      showToast(err.message || "That direct link is no longer valid. Ask the organizer for a fresh link.", true);
+      setUrlParams({ group: state.code }, true);
+      await refreshPublicGroup();
       showScreen("group");
     }
   }
@@ -388,7 +501,7 @@
           <div class="reveal-gift-icon" aria-hidden="true">⏳</div>
           <h2 class="card-title">Names have not been drawn yet</h2>
           <p class="reveal-secret-note" style="margin-bottom:0;">
-            Check back once <strong>${escapeHtml(hostName)}</strong> draws names. You can write your gift ideas below right now!
+            Your name is linked to this phone. Come back to this same link once <strong>${escapeHtml(hostName)}</strong> draws names and tap your name to see who you got!
           </p>
         </div>
       `;
@@ -476,6 +589,10 @@
               : ""
           }
         </div>
+
+        <div class="recheck-tip">
+          <strong>Forgot who you got later?</strong> Just open the same group link on this phone and tap your name anytime. Nobody else can open your name.
+        </div>
       </div>
     `;
 
@@ -524,11 +641,48 @@
     } else {
       partListEl.innerHTML = participants
         .map((p) => {
-          const statusBadge = isDrawn
-            ? p.has_opened
-              ? `<span class="status-tag-opened">Checked match ✓</span>`
-              : `<span class="status-tag-waiting">Has not checked yet</span>`
-            : `<span class="list-item-sub">${p.has_wishlist ? "Gift ideas added" : "Ready"}</span>`;
+          let statusBadge = "";
+          if (isDrawn) {
+            statusBadge = p.is_claimed
+              ? `<span class="status-tag-opened">Opened &amp; locked 🔒</span>`
+              : `<span class="status-tag-waiting">Has not checked yet</span>`;
+          } else {
+            statusBadge = p.is_claimed
+              ? `<span class="status-tag-opened">Linked to their phone 🔒</span>`
+              : `<span class="list-item-sub">Ready</span>`;
+          }
+
+          const actions = [];
+          if (isDrawn) {
+            actions.push(`
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-copy-token="${escapeHtml(p.reveal_token)}"
+                data-copy-name="${escapeHtml(p.name)}"
+              >Direct Link</button>
+            `);
+          }
+          if (p.is_claimed) {
+            actions.push(`
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-unlock-participant="${escapeHtml(p.id)}"
+                data-unlock-name="${escapeHtml(p.name)}"
+              >Unlock</button>
+            `);
+          }
+          if (!isDrawn) {
+            actions.push(`
+              <button
+                type="button"
+                class="btn btn-danger-ghost"
+                data-remove-participant="${escapeHtml(p.id)}"
+                data-remove-name="${escapeHtml(p.name)}"
+              >Remove</button>
+            `);
+          }
 
           return `
             <div class="list-item">
@@ -536,23 +690,7 @@
                 <span class="list-item-name">${escapeHtml(p.name)}</span>
                 <div>${statusBadge}</div>
               </div>
-              <div class="list-item-actions">
-                ${
-                  !isDrawn
-                    ? `<button
-                        type="button"
-                        class="btn btn-danger-ghost"
-                        data-remove-participant="${escapeHtml(p.id)}"
-                        data-remove-name="${escapeHtml(p.name)}"
-                      >Remove</button>`
-                    : `<button
-                        type="button"
-                        class="btn btn-secondary btn-sm"
-                        data-copy-token="${escapeHtml(p.reveal_token)}"
-                        data-copy-name="${escapeHtml(p.name)}"
-                      >Direct Link</button>`
-                }
-              </div>
+              <div class="list-item-actions">${actions.join("")}</div>
             </div>
           `;
         })
@@ -613,9 +751,9 @@
     const resetBtn = $("host-reset-btn");
 
     if (isDrawn) {
-      const openedCount = participants.filter((p) => p.has_opened).length;
+      const openedCount = participants.filter((p) => p.is_claimed).length;
       statusBox.className = "alert alert-info";
-      statusBox.textContent = `All drawn for ${participants.length} people! (${openedCount} of ${participants.length} have checked their match so far.) Share the link below.`;
+      statusBox.textContent = `All drawn for ${participants.length} people! (${openedCount} of ${participants.length} have opened their match so far.) If someone accidentally taps the wrong name or switches phones, use Unlock or Direct Link in Step 1.`;
       drawBtn.classList.add("hidden");
       resetBtn.classList.remove("hidden");
     } else if (participants.length < 3) {
@@ -718,10 +856,10 @@
       }
     });
 
-    // Group Page: tap a name -> show "Are you [Name]?" confirmation
+    // Group Page: tap an unclaimed name -> show "Are you [Name]?" confirmation
     $("name-picker-grid").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-pick-id]");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       state.pendingPerson = {
         id: btn.dataset.pickId,
         name: btn.dataset.pickName
@@ -735,7 +873,7 @@
       const btn = $("confirm-yes-btn");
       btn.disabled = true;
       try {
-        await openPersonById(state.pendingPerson.id);
+        await claimOrOpen(state.pendingPerson.id, null);
       } finally {
         btn.disabled = false;
       }
@@ -868,12 +1006,36 @@
       }
     });
 
-    // Organizer Step 1: Remove name or copy direct link
+    // Organizer Step 1: Direct Link / Unlock / Remove
     $("host-participants-list").addEventListener("click", async (e) => {
       const copyBtn = e.target.closest("[data-copy-token]");
       if (copyBtn) {
         const link = buildGroupUrl(state.code, { token: copyBtn.dataset.copyToken });
-        copyText(link, `Direct link copied for ${copyBtn.dataset.copyName}.`);
+        copyText(link, `Private 1-tap link copied for ${copyBtn.dataset.copyName}. Send it only to them!`);
+        return;
+      }
+
+      const unlockBtn = e.target.closest("[data-unlock-participant]");
+      if (unlockBtn && state.adminPin) {
+        if (
+          !window.confirm(
+            `Unlock ${unlockBtn.dataset.unlockName}? This clears their current phone lock so they can tap their name again on their phone.`
+          )
+        ) {
+          return;
+        }
+        try {
+          state.adminData = await DB.adminUnlockParticipant({
+            code: state.code,
+            adminPin: state.adminPin,
+            participantId: unlockBtn.dataset.unlockParticipant
+          });
+          await refreshPublicGroup();
+          renderHostScreen();
+          showToast(`Unlocked ${unlockBtn.dataset.unlockName}. They can tap their name again now.`);
+        } catch (err) {
+          showToast(err.message || "Could not unlock name.", true);
+        }
         return;
       }
 
@@ -957,7 +1119,7 @@
 
     $("host-reset-btn").addEventListener("click", async () => {
       if (!state.adminPin) return;
-      if (!window.confirm("Start over and clear all current matches? You will need to draw names again.")) {
+      if (!window.confirm("Start over and clear all current matches and phone locks? You will need to draw names again.")) {
         return;
       }
       try {
@@ -965,6 +1127,7 @@
           code: state.code,
           adminPin: state.adminPin
         });
+        clearClaim(state.code);
         await refreshPublicGroup();
         renderHostScreen();
         showToast("Draw reset. You can add or remove names again.");
@@ -1027,7 +1190,6 @@
 
   function routeFromUrl() {
     const params = new URLSearchParams(window.location.search);
-    // Support both ?group= (new) and ?code= (previous links)
     const code = params.get("group") || params.get("code");
     const token = params.get("token");
     if (code) {
